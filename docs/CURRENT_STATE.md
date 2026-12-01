@@ -40,7 +40,7 @@ Documented in [ADR 001](./adr/001-dual-protocol-measurements-and-config.md).
 - Tables: `country_protocol_config`, `school_protocol_config` (see migrations under `src/prisma/migrations/`).
 - Resolution: school override → country → default (`protocol-config.service.ts`).
 - Endpoints: `GET /api/v1/protocol-config/resolve`; admin `PUT`/`DELETE` on country and school paths (`protocol-config.controller.ts`).
-- **Legacy removed:** `country_config` table, `MeasurementProvider` enum, and `/api/v1/country-config/*` (Nest module deleted). Do not add a `country-config` module — use `protocol-config` only.
+- **Legacy, deprecated:** `country_config` table, `MeasurementProvider` enum, and `/api/v1/country-config/*`. Removed on `staging` and `main`; still on `develop`, marked deprecated (Swagger and `@deprecated`). No released app version calls them. Use `protocol-config` only.
 
 ## Health master sync (schema only)
 

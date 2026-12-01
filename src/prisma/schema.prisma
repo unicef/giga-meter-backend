@@ -1082,6 +1082,8 @@ model HealthProtocolConfig {
   @@map("health_protocol_config")
 }
 
+/// Deprecated: no released app uses it; the measurement provider is resolved by
+/// protocol-config (country_protocol_config / school_protocol_config).
 model CountryConfig {
   id                  Int                   @id @default(autoincrement())
   countryCode         String                @unique @map("country_code")
@@ -1095,6 +1097,7 @@ model CountryConfig {
   @@map("country_config")
 }
 
+/// Deprecated with CountryConfig.
 enum MeasurementProvider {
   mlab
   cloudflare

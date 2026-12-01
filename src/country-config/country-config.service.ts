@@ -12,6 +12,7 @@ import {
   UpdateCountryConfigDto,
 } from './country-config.dto';
 
+/** @deprecated Use protocol-config instead; see CountryConfigController. */
 @Injectable()
 export class CountryConfigService {
   constructor(private readonly prisma: PrismaService) {}
