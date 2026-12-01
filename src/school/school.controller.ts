@@ -523,6 +523,11 @@ export class SchoolController {
     description:
       'The registration has another app instance ID, or this ID belongs to another registration',
   })
+  @ApiResponse({
+    status: 429,
+    description:
+      'Another app instance claimed the registration recently and has not sent a test yet; retry on the next start',
+  })
   async claimAppInstance(
     @Body() claimDto: ClaimAppInstanceDto,
   ): Promise<

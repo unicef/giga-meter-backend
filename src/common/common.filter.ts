@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import * as Sentry from '@sentry/node';
 import { LocationNotFoundException } from '../geolocation/location-not-found.exception';
+import { AppInstanceClaimPendingException } from '../school/app-instance-claim-pending.exception';
 @Catch()
 export class AllExceptionFilter implements ExceptionFilter {
   catch(exception: any, host: ArgumentsHost): void {
@@ -35,6 +36,7 @@ function isExpected(exception: unknown, request: { route?: unknown }): boolean {
     // Express sets request.route only once a route matched, so a 404 thrown by
     // one of our handlers is still reported.
     (exception instanceof NotFoundException && !request.route) ||
-    exception instanceof LocationNotFoundException
+    exception instanceof LocationNotFoundException ||
+    exception instanceof AppInstanceClaimPendingException
   );
 }
