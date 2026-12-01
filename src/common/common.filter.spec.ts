@@ -9,6 +9,7 @@ import * as Sentry from '@sentry/node';
 import * as request from 'supertest';
 import { AllExceptionFilter } from './common.filter';
 import { LocationNotFoundException } from '../geolocation/location-not-found.exception';
+import { AppInstanceClaimPendingException } from '../school/app-instance-claim-pending.exception';
 
 jest.mock('@sentry/node', () => ({ captureException: jest.fn() }));
 
@@ -22,6 +23,11 @@ class ThingsController {
   @Get('unplaceable')
   unplaceable() {
     throw new LocationNotFoundException();
+  }
+
+  @Get('claim-pending')
+  claimPending() {
+    throw new AppInstanceClaimPendingException();
   }
 
   @Get('broken')
@@ -68,6 +74,16 @@ describe('AllExceptionFilter', () => {
     await request(app.getHttpServer()).get('/things/unplaceable').expect(422, {
       statusCode: 422,
       message: 'No location matches the data provided',
+    });
+
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it('does not report a deferred app instance claim', async () => {
+    await request(app.getHttpServer()).get('/things/claim-pending').expect(429, {
+      statusCode: 429,
+      message:
+        'This registration was claimed recently; try again on the next start',
     });
 
     expect(Sentry.captureException).not.toHaveBeenCalled();
