@@ -64,6 +64,9 @@ describe('SchoolService', () => {
     jest
       .spyOn(prisma.dailycheckapp_school, 'findFirst')
       .mockResolvedValue(null);
+    // No lost app instance to give back, and no tests, unless a test says so.
+    jest.spyOn(prisma.dailycheckapp_school, 'findMany').mockResolvedValue([]);
+    jest.spyOn(prisma.measurements, 'findFirst').mockResolvedValue(null);
   });
 
   it('should be defined', () => {
@@ -783,6 +786,141 @@ describe('SchoolService', () => {
       });
       expect(response).not.toBe('first-user');
       expect(response).toMatch(/^[0-9a-f-]{36}$/);
+    });
+
+    describe('a registration the same app lost track of', () => {
+      // Right after an update the app started twice: the first run claimed
+      // the PC's registration for app instance OLD, then ended before saving
+      // OLD; the second run's claim for INSTANCE was refused, so it registers.
+      const OLD = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+      const lostRow = (changes: Record<string, any> = {}) => ({
+        ...mockSchoolModel[0],
+        id: 41,
+        user_id: 'pc-registration',
+        giga_id_school: 'gigaid1',
+        app_instance_id: OLD,
+        device_id: 'device-1',
+        windows_username: 'Teacher',
+        baseboard_serial: 'bb-1',
+        is_active: null,
+        ...changes,
+      });
+      const register = (changes: Record<string, any> = {}) =>
+        service.createSchool({
+          ...mockSchoolDto[0],
+          giga_id_school: 'GigaId1',
+          device_hardware_id: 'uuid-a',
+          windows_username: 'teacher',
+          app_instance_id: INSTANCE,
+          registration_source: 'auto',
+          ...changes,
+        });
+      let findManySpy: jest.SpyInstance;
+      let testsSpy: jest.SpyInstance;
+      let updateSpy: jest.SpyInstance;
+      let createSpy: jest.SpyInstance;
+
+      beforeEach(() => {
+        jest
+          .spyOn(prisma.dailycheckapp_school, 'findUnique')
+          .mockResolvedValue(null);
+        findManySpy = jest
+          .spyOn(prisma.dailycheckapp_school, 'findMany')
+          .mockResolvedValue([lostRow()] as any);
+        testsSpy = jest
+          .spyOn(prisma.measurements, 'findFirst')
+          .mockResolvedValue(null);
+        updateSpy = jest
+          .spyOn(prisma.dailycheckapp_school, 'update')
+          .mockImplementation(
+            ({ data }: any) => ({ ...lostRow(), ...data }) as any,
+          );
+        createSpy = createdRow();
+      });
+
+      it('gives it to the new app instance instead of a second row', async () => {
+        const response = await register();
+
+        expect(findManySpy).toHaveBeenCalledWith({
+          where: {
+            giga_id_school: 'gigaid1',
+            device_id: 'device-1',
+            app_instance_id: { not: null },
+            OR: [{ is_active: null }, { is_active: true }],
+          },
+          orderBy: { id: 'desc' },
+          take: 10,
+        });
+        expect(testsSpy).toHaveBeenCalledWith({
+          where: { app_instance_id: OLD },
+          select: { id: true },
+        });
+        expect(updateSpy).toHaveBeenCalledWith({
+          where: { id: 41 },
+          data: { app_instance_id: INSTANCE },
+        });
+        expect(createSpy).not.toHaveBeenCalled();
+        expect(response).toBe('pc-registration');
+      });
+
+      it("keeps another Windows user's registration", async () => {
+        const response = await register({ windows_username: 'Student' });
+
+        expect(updateSpy).not.toHaveBeenCalled();
+        expect(createSpy).toHaveBeenCalledTimes(1);
+        expect(response).not.toBe('pc-registration');
+      });
+
+      it('keeps a registration whose app instance has sent tests', async () => {
+        testsSpy.mockResolvedValue({ id: 7 } as any);
+
+        const response = await register();
+
+        expect(updateSpy).not.toHaveBeenCalled();
+        expect(createSpy).toHaveBeenCalledTimes(1);
+        expect(response).not.toBe('pc-registration');
+      });
+
+      it('leaves rows alone when the request has no Windows user', async () => {
+        await register({ windows_username: undefined });
+
+        expect(findManySpy).not.toHaveBeenCalled();
+        expect(createSpy).toHaveBeenCalledTimes(1);
+      });
+
+      it('leaves rows alone when the PC has no device ID', async () => {
+        mockDeviceIdService.assign.mockResolvedValue({
+          device_id: null,
+          device_id_flags: [],
+        });
+
+        await register();
+
+        expect(findManySpy).not.toHaveBeenCalled();
+        expect(createSpy).toHaveBeenCalledTimes(1);
+      });
+
+      it('takes the newest lost row that qualifies, skipping the others', async () => {
+        findManySpy.mockResolvedValue([
+          lostRow({ id: 44, windows_username: 'Student' }),
+          lostRow({
+            id: 43,
+            app_instance_id: 'aaaaaaaa-0000-4000-8000-000000000001',
+          }),
+          lostRow({ id: 42 }),
+        ] as any);
+        testsSpy.mockImplementation(async ({ where }: any) =>
+          where.app_instance_id === OLD ? null : ({ id: 1 } as any),
+        );
+
+        await register();
+
+        expect(updateSpy).toHaveBeenCalledWith({
+          where: { id: 42 },
+          data: { app_instance_id: INSTANCE },
+        });
+        expect(createSpy).not.toHaveBeenCalled();
+      });
     });
 
     it('returns the same row when the same app instance registers again', async () => {

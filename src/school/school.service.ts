@@ -241,7 +241,9 @@ export class SchoolService {
     //
     // An app that sends an app instance ID gets a row of its own for every app
     // instance, with that instance's own context, including when it registers
-    // by itself on a PC that already has a registration at the school.
+    // by itself on a PC that already has a registration at the school. The
+    // exception is a row the same copy of the app claimed and then lost track
+    // of, which it gets back (findLostInstance).
     const key = this.registrationKey(schoolDto);
     await this.addGeolocation(schoolDto);
     const { school, repeat } = await this.registerWithDevice(schoolDto, key);
@@ -337,6 +339,14 @@ export class SchoolService {
           };
         }
 
+        const lost = await this.findLostInstance(tx, key, schoolDto, device);
+        if (lost) {
+          return {
+            school: await this.takeOverLostInstance(tx, lost, key, device),
+            repeat: true,
+          };
+        }
+
         return {
           school: await this.insertRegistration(
             tx,
@@ -422,7 +432,8 @@ export class SchoolService {
    * With an app instance ID, it's that instance's registration: the same app
    * instance registering again (a retry, a double tap). Any other registration
    * of the PC at the school isn't a repeat: it's another app instance (another
-   * Windows user, a reinstall, a login after a logout), which gets its own row.
+   * Windows user, a reinstall, a login after a logout), which gets its own row,
+   * unless it's one this copy of the app lost track of (findLostInstance).
    * The same instance at another school is refused with a 409: the app makes a
    * new instance ID when the user picks another school.
    *
@@ -477,6 +488,87 @@ export class SchoolService {
       (await findOldest(key.giga_id_school.trim().toLowerCase())) ??
       findOldest({ equals: key.giga_id_school, mode: 'insensitive' })
     );
+  }
+
+  /**
+   * A registration this same copy of the app claimed and then lost track of.
+   *
+   * Right after an update the app can start twice within seconds. The first
+   * run claims the PC's registration for its new app instance ID, then ends
+   * before it has saved that ID. The second run makes another ID, its claim is
+   * refused (the registration already has the first one), and it registers by
+   * itself. Without this, the PC ends up with a second row, and its first row
+   * stays held by an app instance that nothing runs.
+   *
+   * It is that first row when it is active, at the same school, on the same
+   * device (device ID), registered by the same Windows user, and its app
+   * instance has never sent a test. One Windows user is one copy of the app
+   * (they share its storage), so no other copy can be running under that ID;
+   * another Windows user keeps a row of their own. Tests are the check because
+   * pings have no index on app_instance_id. A row without a device ID, or a
+   * request without a Windows user, is left alone: a new row, as before.
+   */
+  private async findLostInstance(
+    tx: Prisma.TransactionClient,
+    key: RegistrationKey,
+    schoolDto: SchoolDto,
+    device: RegistrationDevice,
+  ): Promise<School | null> {
+    const windowsUser = schoolDto.windows_username?.trim().toLowerCase();
+    if (
+      !key.app_instance_id ||
+      !key.giga_id_school ||
+      !device.device_id ||
+      !windowsUser
+    ) {
+      return null;
+    }
+    const rows = await tx.dailycheckapp_school.findMany({
+      where: {
+        giga_id_school: key.giga_id_school,
+        device_id: device.device_id,
+        app_instance_id: { not: null },
+        OR: ACTIVE,
+      },
+      orderBy: { id: 'desc' },
+      take: 10,
+    });
+    for (const row of rows ?? []) {
+      if (
+        row.app_instance_id === key.app_instance_id ||
+        row.device_id !== device.device_id ||
+        row.windows_username?.trim().toLowerCase() !== windowsUser
+      ) {
+        continue;
+      }
+      const tested = await tx.measurements.findFirst({
+        where: { app_instance_id: row.app_instance_id },
+        select: { id: true },
+      });
+      if (!tested) {
+        return row;
+      }
+    }
+    return null;
+  }
+
+  /** Gives a lost app instance's registration to the instance registering. */
+  private async takeOverLostInstance(
+    tx: Prisma.TransactionClient,
+    row: School,
+    key: RegistrationKey,
+    device: RegistrationDevice,
+  ): Promise<School> {
+    console.warn(
+      `Registration ${row.id} at giga_id_school ${key.giga_id_school}: its ` +
+        `app instance ${row.app_instance_id} never sent a test; giving it to ` +
+        `app instance ${key.app_instance_id} of the same PC and Windows user`,
+    );
+    const moved = await tx.dailycheckapp_school.update({
+      where: { id: row.id },
+      data: { app_instance_id: key.app_instance_id },
+    });
+    return this.fillInDevice(tx, moved, device);
   }
 
   /** Adds the distance between the PC and the school to the registration. */
