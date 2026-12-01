@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PublicService } from './public.service';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { mockMeasurementModel } from '../common/mock-objects';
 
 describe('PublicService', () => {
   let service: PublicService;
@@ -126,5 +127,16 @@ describe('PublicService', () => {
       expect(result).toEqual([]);
       expect(prisma.registration.findMany).not.toHaveBeenCalled();
     });
+  });
+
+
+  it('should return a null latency for a measurement without one', () => {
+    // latency is nullable: a test whose server sent no measurement has none.
+    const measurement = service['toDto']({
+      ...mockMeasurementModel[0],
+      latency: null,
+    });
+
+    expect(measurement.Latency).toBeNull();
   });
 });

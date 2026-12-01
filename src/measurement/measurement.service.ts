@@ -1,5 +1,13 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  AnalyticsService,
+  accuracyBand,
+  distanceBand,
+  rejectionReasonCode,
+} from '../analytics/analytics.service';
+import { normalizeGigaId, normalizeHealthId } from '../utility/utility';
+import { v1SchoolScope } from '../common/facility-scope';
 import {
   measurements as Measurement,
   measurements_failed as MeasurementFailed,
@@ -20,11 +28,39 @@ import {
 import { plainToInstance } from 'class-transformer';
 import { GeolocationUtility } from '../geolocation/geolocation.utility';
 import { sanitizeHardwareId } from '../common/hardware-id.utils';
+import { normalizeAppInstanceId } from '../common/app-instance.utils';
+import {
+  sanitizeDeviceContext,
+  sanitizeSsidSource,
+  sanitizeWifiUnavailableReason,
+} from '../common/device-context.utils';
 import { enrichMeasurementForPersistence } from './measurement-quality-metrics';
 import { FacilityTypeService } from '../facility-type/facility-type.service';
 import { RegistrationService } from '../registration/registration.service';
 import { HealthService } from '../health/health.service';
+import { facilityGigaId } from '../facility-type/facility-ids';
+import { parseRegistrationId } from '../registration/registration-id';
 import { buildMeasurementV2Row } from './measurement-v2.mapper';
+import {
+  cleanSignals,
+  DeviceIdService,
+  DeviceSignals,
+} from '../school/device-id.service';
+
+/**
+ * Limits for completing a registration's device ID from a measurement: the
+ * same as a registration's own transaction (school.service.ts), longer than
+ * Prisma's defaults so a busy pool makes it slower rather than failing it.
+ */
+const DEVICE_TRANSACTION = { maxWait: 10_000, timeout: 20_000 };
+
+/** The fields of a stored measurement its device ID is worked out from. */
+interface MeasurementDeviceFields {
+  browser_id?: string | null;
+  app_instance_id?: string | null;
+  device_hardware_id?: string | null;
+  device_context?: Record<string, unknown> | null;
+}
 
 @Injectable()
 export class MeasurementService {
@@ -36,7 +72,55 @@ export class MeasurementService {
     private facilityTypeService: FacilityTypeService,
     private healthService: HealthService,
     private registrationService: RegistrationService,
+    private deviceIdService: DeviceIdService,
+    @Optional() private readonly analytics?: AnalyticsService,
   ) {}
+
+  /**
+   * Sends a server-side analytics event about the device and app instance a
+   * measurement came from. Not awaited: the measurement never waits for it,
+   * and with analytics off nothing runs at all. `deviceId` is the one stored
+   * with the measurement when there is one; otherwise (a rejected measurement
+   * isn't stored in measurements) it's its registration's, found the way a
+   * stored measurement finds its own (registrationOf): by app_instance_id,
+   * else BrowserID. Only used for the rare problem events, so that lookup
+   * stays off the normal path.
+   */
+  private reportDeviceEvent(
+    event: string,
+    dto: AddMeasurementDto,
+    properties: Record<string, any>,
+    deviceId?: string | null,
+  ): void {
+    if (!this.analytics?.isEnabled()) {
+      return;
+    }
+    const appInstanceId = normalizeAppInstanceId(dto.app_instance_id);
+    const lookup: Promise<string | null> =
+      deviceId !== undefined
+        ? Promise.resolve(deviceId)
+        : this.registrationOf({
+            app_instance_id: appInstanceId,
+            browser_id: dto.BrowserID,
+          })
+            .then((registration) => registration?.device_id ?? null)
+            .catch((error) => {
+              console.warn('[Analytics] device ID lookup failed:', error);
+              return null;
+            });
+    void lookup.then((resolved) =>
+      this.analytics.captureDeviceEvent(
+        event,
+        {
+          deviceId: resolved,
+          gigaId: dto.giga_id_school,
+          countryCode: dto.country_code,
+          appInstanceId,
+        },
+        properties,
+      ),
+    );
+  }
 
   async measurements(
     skip?: number,
@@ -178,6 +262,7 @@ export class MeasurementService {
       where: {
         id,
         country_code: { in: countries },
+        AND: [v1SchoolScope()],
       },
     };
     if (write_access) {
@@ -199,6 +284,7 @@ export class MeasurementService {
       where: {
         school_id,
         country_code: { in: countries },
+        AND: [v1SchoolScope()],
       },
     };
     if (write_access) {
@@ -225,6 +311,19 @@ export class MeasurementService {
           processedResponse,
         );
         await this.prisma.measurements_failed.create({ data: failedModel });
+        // The app only hears about this when every record of a batch is
+        // refused (POST /multiple answers success otherwise).
+        this.reportDeviceEvent(
+          'server_measurement_rejected',
+          measurementDto,
+          {
+            reason: rejectionReasonCode(processedResponse),
+            upload_protocol: uploadProtocol ?? 'mlab',
+            app_version: measurementDto.app_version ?? null,
+            notes: measurementDto.Notes ?? null,
+            offline_synced: measurementDto.offline_synced ?? null,
+          },
+        );
         return processedResponse;
       }
 
@@ -258,9 +357,29 @@ export class MeasurementService {
 
         enrichMeasurementForPersistence(measurementDto, uploadProtocol);
         const model = this.toModel(measurementDto);
+        model.device_id = await this.deviceIdFor(model);
         await this.prisma.measurements.create({
           data: model,
         });
+        // Flagged: too far from the school, or the location too vague. Sent
+        // once stored, with the device ID stored with it.
+        if (measurementDto.detected_location_is_flagged === true) {
+          this.reportDeviceEvent(
+            'server_measurement_flagged',
+            measurementDto,
+            {
+              distance_band: distanceBand(
+                measurementDto.detected_location_distance,
+              ),
+              accuracy_band: accuracyBand(
+                measurementDto.detected_location_accuracy,
+              ),
+              app_version: measurementDto.app_version ?? null,
+              notes: measurementDto.Notes ?? null,
+            },
+            model.device_id ?? null,
+          );
+        }
 
         return '';
       }
@@ -332,11 +451,139 @@ export class MeasurementService {
     return allResponse;
   }
 
+  /**
+   * The registration a measurement was made under: its app instance's, found
+   * by app_instance_id. Without one (older apps), or before the instance's own
+   * registration is stored, the registration BrowserID names (its user_id).
+   */
+  private async registrationOf(measurement: MeasurementDeviceFields) {
+    const select = { id: true, device_id: true, device_hardware_id: true };
+    if (measurement.app_instance_id) {
+      const own = await this.prisma.dailycheckapp_school.findUnique({
+        where: { app_instance_id: measurement.app_instance_id },
+        select,
+      });
+      if (own) {
+        return own;
+      }
+    }
+    if (!measurement.browser_id) {
+      return null;
+    }
+    return this.prisma.dailycheckapp_school.findFirst({
+      where: { user_id: measurement.browser_id },
+      orderBy: { id: 'desc' },
+      select,
+    });
+  }
+
+  /**
+   * The device ID (TECH-8828) of the PC a measurement came from, worked out
+   * from the hardware values the measurement carries by the rules
+   * registrations follow (DeviceIdService.resolve): the ID the PC has, or for a
+   * PC no registration matches, the ID it would get if it registered now.
+   *
+   * The registration the measurement was made under (registrationOf) is
+   * completed first when it has no device ID yet and the same firmware UUID:
+   * a registration from before 2.0.4, whose PC only updated the app and
+   * doesn't register again. It gets this PC's values
+   * and device ID, as when its PC registers again, so the PC's later
+   * measurements match it whatever they manage to read.
+   *
+   * A measurement without any hardware value (an app older than hardware
+   * IDs) takes its registration's device ID. Null when nothing gives one, and
+   * when working it out fails: the measurement is stored either way. It's
+   * decided when the measurement is stored and not changed afterwards.
+   */
+  private async deviceIdFor(
+    measurement: MeasurementDeviceFields,
+  ): Promise<string | null> {
+    try {
+      const context = measurement.device_context ?? {};
+      const signals = cleanSignals({
+        device_hardware_id: measurement.device_hardware_id,
+        baseboard_serial: context.baseboard_serial as string,
+        disk_serial: context.disk_serial as string,
+        machine_guid: context.machine_guid as string,
+      });
+      const registration = await this.registrationOf(measurement);
+
+      if (Object.values(signals).every((value) => value == null)) {
+        return registration?.device_id ?? null;
+      }
+
+      if (
+        registration &&
+        registration.device_id == null &&
+        signals.firmware_uuid != null &&
+        cleanSignals(registration).firmware_uuid === signals.firmware_uuid
+      ) {
+        const completed = await this.completeRegistration(
+          registration.id,
+          signals,
+        );
+        if (completed != null) {
+          return completed;
+        }
+      }
+
+      const { device_id } = await this.deviceIdService.resolve(
+        this.prisma,
+        signals,
+      );
+      return device_id;
+    } catch (error) {
+      console.error(
+        'Working out the device ID for a measurement failed:',
+        error,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Gives a registration without a device ID this PC's hardware values and
+   * device ID, as DeviceIdService.assign() decides it for a registration,
+   * under the same locks. Null when another measurement completed it
+   * meanwhile, or it's gone: the caller then matches as for any measurement.
+   */
+  private completeRegistration(
+    id: bigint,
+    signals: DeviceSignals,
+  ): Promise<string | null> {
+    return this.prisma.$transaction(async (tx) => {
+      await this.deviceIdService.lock(tx, signals);
+      const row = await tx.dailycheckapp_school.findUnique({
+        where: { id },
+        select: { device_id: true },
+      });
+      if (!row || row.device_id != null) {
+        return null;
+      }
+      const device = await this.deviceIdService.assign(tx, signals);
+      await tx.dailycheckapp_school.update({
+        where: { id },
+        data: {
+          baseboard_serial: signals.baseboard_serial,
+          disk_serial: signals.disk_serial,
+          machine_guid: signals.machine_guid,
+          device_id: device.device_id,
+          device_id_flags: device.device_id_flags,
+        },
+      });
+      return device.device_id;
+    }, DEVICE_TRANSACTION);
+  }
+
   private async processMeasurement(
     dto: AddMeasurementDto,
   ): Promise<string | null> {
+    // Stored giga ids are lowercase. A null/undefined id is passed through
+    // unchanged so a measurement submitted without one keeps the previous filter.
+    const gigaIdFilter = this.normalizedGigaId(dto.giga_id_school);
+
     const existingRecord = await this.prisma.dailycheckapp_school.findFirst({
-      where: { giga_id_school: dto.giga_id_school },
+      where: { giga_id_school: gigaIdFilter },
     });
 
     if (existingRecord == null) {
@@ -345,7 +592,7 @@ export class MeasurementService {
 
     const gigaSchoolMapping =
       await this.prisma.giga_id_school_mapping_fix.findFirst({
-        where: { giga_id_school_wrong: dto.giga_id_school },
+        where: { giga_id_school_wrong: gigaIdFilter },
       });
 
     if (gigaSchoolMapping != null) {
@@ -355,6 +602,20 @@ export class MeasurementService {
         : this.WRONG_COUNTRY_CODE_ERR;
     }
     return null;
+  }
+
+  /**
+   * Returns the value untouched when it is null/undefined so Prisma keeps
+   * treating it the same way it did before (undefined drops the filter,
+   * null matches NULL rows).
+   */
+  private normalizedGigaId(
+    giga_id_school?: string,
+  ): string | null | undefined {
+    if (giga_id_school == null) {
+      return giga_id_school;
+    }
+    return normalizeGigaId(giga_id_school);
   }
 
   // ---------------------------------------------------------------------------
@@ -381,21 +642,28 @@ export class MeasurementService {
       );
     }
 
-    // 3. If health entity: verify the health facility exists
-    if (dto.giga_id_health) {
-      const healthFacility = await this.healthService.findActiveById(
-        dto.giga_id_health,
-      );
+    // 3. The id must match the facility type, and the facility must exist.
+    //    Schools also get the v1 wrong-id/country check.
+    const gigaId = facilityGigaId(facilityType.code, dto);
+    if (facilityType.code === 'health') {
+      const healthFacility = await this.healthService.findActiveById(gigaId);
       if (!healthFacility) {
         throw new BadRequestException(
           `Health facility "${dto.giga_id_health}" not found`,
         );
       }
+    } else {
+      await this.assertSchoolForIngest(gigaId, dto.country_code);
     }
 
     // 4. If registration_id provided: verify it exists and is not blocked
+    // Typed as a number, but it arrives as JSON: a string, or '' from clients
+    // that have no registration yet.
+    const rawRegistrationId: unknown = dto.registration_id;
     let registrationId: bigint | null =
-      dto.registration_id != null ? BigInt(dto.registration_id.toString()) : null;
+      rawRegistrationId != null && rawRegistrationId !== ''
+        ? parseRegistrationId(rawRegistrationId)
+        : null;
     if (registrationId != null) {
       const registration = await this.prisma.registration.findFirst({
         where: { id: registrationId },
@@ -474,6 +742,35 @@ export class MeasurementService {
     }
   }
 
+  /**
+   * v2 counterpart of the v1 checks in processMeasurement. The school must be
+   * in the school master (v2 installs register against it, not against
+   * dailycheckapp_school), and an id listed in giga_id_school_mapping_fix is
+   * rejected when the country does not match, as in v1.
+   */
+  private async assertSchoolForIngest(
+    gigaIdSchool: string,
+    countryCode?: string,
+  ): Promise<void> {
+    const school = await this.prisma.school.findFirst({
+      where: { giga_id_school: gigaIdSchool, deleted: null },
+      select: { id: true },
+    });
+    if (!school) {
+      throw new BadRequestException(this.SCHOOL_DOESNT_EXIST_ERR);
+    }
+
+    const mapping = await this.prisma.giga_id_school_mapping_fix.findFirst({
+      where: { giga_id_school_wrong: gigaIdSchool },
+    });
+    if (
+      mapping &&
+      mapping.correct_country?.toLowerCase() !== countryCode?.toLowerCase()
+    ) {
+      throw new BadRequestException(this.WRONG_COUNTRY_CODE_ERR);
+    }
+  }
+
   /** POST /api/v2/measurements — facility-aware measurement submission */
   async createMeasurementFacilityV2(
     dto: AddMeasurementFacilityV2Dto,
@@ -540,9 +837,10 @@ export class MeasurementService {
   ): Promise<MeasurementEntityV2Dto[]> {
     const filter: Record<string, any> = {};
 
-    // Country access filter
-    if (!write_access && countries?.length) {
-      filter.country_code = { in: countries };
+    // Country access filter. Same rule as the v1 lists: a key without write
+    // access sees only its countries, and none when it has none.
+    if (!write_access) {
+      filter.country_code = { in: countries ?? [] };
     }
 
     if (country_iso3_code) {
@@ -559,10 +857,10 @@ export class MeasurementService {
     }
 
     if (giga_id_school) {
-      filter.giga_id_school = giga_id_school;
+      filter.giga_id_school = normalizeGigaId(giga_id_school);
     }
     if (giga_id_health) {
-      filter.giga_id_health = giga_id_health;
+      filter.giga_id_health = normalizeHealthId(giga_id_health);
     }
 
     // Resolve entity_type filter: string name → entity_type_id
@@ -649,10 +947,15 @@ export class MeasurementService {
     countries?: string[],
   ): Record<string, any> {
     const filter: Record<string, any> = {
-      giga_id_school,
+      // measurements.giga_id_school is always persisted lowercase (toModel),
+      // so normalising the incoming value keeps the lookup on the plain
+      // b-tree index instead of falling back to an ILIKE scan of a table
+      // that is orders of magnitude larger than dailycheckapp_school.
+      giga_id_school: giga_id_school == null ? giga_id_school : normalizeGigaId(giga_id_school),
       country_code: {
         in: countries,
       },
+      AND: [v1SchoolScope()],
     };
 
     if (!giga_id_school) {
@@ -737,7 +1040,10 @@ export class MeasurementService {
       annotation: measurement.annotation,
       Download: measurement.download,
       Upload: measurement.upload,
-      Latency: parseInt(measurement.latency.toString()),
+      Latency:
+        measurement.latency == null
+          ? null
+          : parseInt(measurement.latency.toString()),
       Results: cleanResults
         ? plainToInstance(ResultsDto, cleanResults)
         : undefined,
@@ -766,6 +1072,19 @@ export class MeasurementService {
       installed_path: measurement.installed_path,
       wifi_connections: measurement.wifi_connections
         ? JSON.parse(JSON.stringify(measurement.wifi_connections))
+        : undefined,
+      offline_synced: measurement.offline_synced,
+      scheduled_slot: measurement.scheduled_slot,
+      scheduled_at: measurement.scheduled_at,
+      device_name: measurement.device_name,
+      device_model: measurement.device_model,
+      device_manufacturer: measurement.device_manufacturer,
+      app_build_number: measurement.app_build_number,
+      os_version: measurement.os_version,
+      wifi_unavailable_reason: measurement.wifi_unavailable_reason,
+      ssid_source: measurement.ssid_source,
+      device_context: measurement.device_context
+        ? JSON.parse(JSON.stringify(measurement.device_context))
         : undefined,
       protocol: measurement.protocol,
       download_latency: measurement.download_latency ?? undefined,
@@ -822,7 +1141,10 @@ export class MeasurementService {
       school_id: measurement.school_id,
       download: measurement.download,
       upload: measurement.upload,
-      latency: parseInt(measurement.latency.toString()),
+      latency:
+        measurement.latency == null
+          ? null
+          : parseInt(measurement.latency.toString()),
       giga_id_school: measurement.giga_id_school,
       country_code:
         measurement.source.toLowerCase() === 'mlab'
@@ -857,7 +1179,10 @@ export class MeasurementService {
       annotation: measurement.annotation,
       Download: measurement.download,
       Upload: measurement.upload,
-      Latency: parseInt(measurement.latency.toString()),
+      Latency:
+        measurement.latency == null
+          ? null
+          : parseInt(measurement.latency.toString()),
       DataDownloaded: measurement.data_downloaded
         ? parseInt(measurement.data_downloaded.toString())
         : undefined,
@@ -903,7 +1228,10 @@ export class MeasurementService {
       data_usage: measurement?.DataUsage,
       latency: measurement.Latency,
       results: measurement.Results,
-      giga_id_school: measurement.giga_id_school?.toLowerCase().trim(),
+      giga_id_school:
+        measurement.giga_id_school == null
+          ? measurement.giga_id_school
+          : normalizeGigaId(measurement.giga_id_school),
       country_code: measurement.country_code,
       ip_address: measurement.ip_address,
       app_version: measurement.app_version,
@@ -920,6 +1248,22 @@ export class MeasurementService {
       windows_username: measurement.windows_username,
       installed_path: measurement.installed_path,
       wifi_connections: measurement.wifi_connections,
+      offline_synced: measurement.offline_synced ?? false,
+      scheduled_slot: measurement.scheduled_slot ?? null,
+      scheduled_at: measurement.scheduled_at ?? null,
+      device_name: measurement.device_name ?? null,
+      device_model: measurement.device_model ?? null,
+      device_manufacturer: measurement.device_manufacturer ?? null,
+      app_build_number: measurement.app_build_number ?? null,
+      os_version: measurement.os_version ?? null,
+      wifi_unavailable_reason: sanitizeWifiUnavailableReason(
+        measurement.wifi_unavailable_reason,
+      ),
+      ssid_source: sanitizeSsidSource(measurement.ssid_source),
+      device_context: sanitizeDeviceContext(
+        measurement.device_context,
+      ),
+      app_instance_id: normalizeAppInstanceId(measurement.app_instance_id),
       protocol: measurement.protocol ?? 'mlab',
       download_latency: measurement.download_latency ?? null,
       upload_latency: measurement.upload_latency ?? null,
@@ -946,7 +1290,10 @@ export class MeasurementService {
       upload: measurement.Upload,
       latency: measurement.Latency,
       results: measurement.Results,
-      giga_id_school: measurement.giga_id_school?.toLowerCase().trim(),
+      giga_id_school:
+        measurement.giga_id_school == null
+          ? measurement.giga_id_school
+          : normalizeGigaId(measurement.giga_id_school),
       country_code: measurement.country_code,
       ip_address: measurement.ip_address,
       app_version: measurement.app_version,
@@ -960,6 +1307,18 @@ export class MeasurementService {
         measurement.detected_location_distance || null,
       detected_location_is_flagged:
         measurement.detected_location_is_flagged || false,
+      device_name: measurement.device_name ?? null,
+      device_model: measurement.device_model ?? null,
+      device_manufacturer: measurement.device_manufacturer ?? null,
+      app_build_number: measurement.app_build_number ?? null,
+      os_version: measurement.os_version ?? null,
+      wifi_unavailable_reason: sanitizeWifiUnavailableReason(
+        measurement.wifi_unavailable_reason,
+      ),
+      ssid_source: sanitizeSsidSource(measurement.ssid_source),
+      device_context: sanitizeDeviceContext(
+        measurement.device_context,
+      ),
     };
   }
 }

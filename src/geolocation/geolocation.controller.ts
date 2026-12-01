@@ -12,7 +12,7 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
-import { firstValueFrom, Observable } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
 import {
   ApiTags,
   ApiOperation,
@@ -21,11 +21,11 @@ import {
 } from '@nestjs/swagger';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { AuthGuard } from '../auth/auth.guard';
-import { Public } from '../common/public.decorator';
 import { getRateLimitConfig } from '../config/rate-limit.config';
 import {
   GeocodeQueryDto,
   GeolocateBodyDto,
+  MAX_WIFI_ACCESS_POINTS,
   WifiAccessPointDto,
 } from './geolocation.dto';
 import { GeolocationCircuit } from './geolocation.circuit';
@@ -35,9 +35,45 @@ import {
   MIN_ACCESS_POINTS,
   normalizeMac,
 } from './geolocation.cache';
+import { LocationNotFoundException } from './location-not-found.exception';
 
 /** Provider 403 reasons that mean "over quota", not "bad key". */
 const QUOTA_REASONS = ['dailyLimitExceeded', 'userRateLimitExceeded', 'rateLimitExceeded'];
+
+/**
+ * The `limit` access points with the strongest signal, strongest first. A
+ * missing strength counts as the weakest, and equal strengths keep the order
+ * they came in. A list within the limit is returned as it is.
+ */
+export function strongestAccessPoints<T extends { signalStrength?: number }>(
+  accessPoints: T[],
+  limit: number,
+): T[] {
+  if (accessPoints.length <= limit) {
+    return accessPoints;
+  }
+  const strength = (ap: T): number => {
+    const value = ap.signalStrength;
+    return typeof value === 'number' && Number.isFinite(value)
+      ? value
+      : -Infinity;
+  };
+  // Array.prototype.sort is stable, so equal strengths keep their order.
+  return [...accessPoints]
+    .sort((a, b) => {
+      const sa = strength(a);
+      const sb = strength(b);
+      return sa === sb ? 0 : sa > sb ? -1 : 1;
+    })
+    .slice(0, limit);
+}
+
+/** Same options the geocode endpoints already validated their query with. */
+const VALIDATION_OPTIONS = {
+  whitelist: true,
+  forbidNonWhitelisted: true,
+  transform: true,
+};
 
 @ApiTags('geolocation')
 @Controller('api/v1/geolocation')
@@ -65,13 +101,7 @@ export class GeolocationController {
   @ApiBearerAuth()
   @Throttle(getRateLimitConfig('geolocation'))
   @Post('geolocate')
-  @UsePipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  )
+  @UsePipes(new ValidationPipe(VALIDATION_OPTIONS))
   @ApiOperation({ summary: 'Proxy for Google Geolocation API' })
   @ApiResponse({ status: 200, description: 'Location data retrieved successfully' })
   @ApiResponse({ status: 400, description: 'Bad request' })
@@ -99,7 +129,15 @@ export class GeolocationController {
         accessPoints.set(mac, { ...ap, macAddress: mac });
       }
     }
-    const macs = [...accessPoints.keys()].sort();
+
+    // A scan in a dense building can see more networks than the provider
+    // needs. Only the strongest are kept, before the cache lookup, so that the
+    // cache key is the set the provider is asked about.
+    const wifiAccessPoints = strongestAccessPoints(
+      [...accessPoints.values()],
+      MAX_WIFI_ACCESS_POINTS,
+    );
+    const macs = wifiAccessPoints.map((ap) => ap.macAddress).sort();
 
     // The provider needs two distinct access points and answers 404 below
     // that: skip the call, and the answer is the same one it would give.
@@ -119,7 +157,7 @@ export class GeolocationController {
     const flightKey = macs.join(',');
     let flight = this.inFlight.get(flightKey);
     if (!flight) {
-      flight = this.resolveAndCache(apiKey, macs, [...accessPoints.values()]).finally(
+      flight = this.resolveAndCache(apiKey, macs, wifiAccessPoints).finally(
         () => this.inFlight.delete(flightKey),
       );
       this.inFlight.set(flightKey, flight);
@@ -153,10 +191,59 @@ export class GeolocationController {
   }
 
   private notFound(): HttpException {
-    return new HttpException(
-      'No location matches the data provided',
-      HttpStatus.UNPROCESSABLE_ENTITY,
-    );
+    return new LocationNotFoundException();
+  }
+
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @Throttle(getRateLimitConfig('geolocation'))
+  @Get('geocode')
+  @UsePipes(new ValidationPipe(VALIDATION_OPTIONS))
+  @ApiOperation({ summary: 'Proxy for Google Geocoding API' })
+  @ApiResponse({ status: 200, description: 'Geocode data retrieved successfully' })
+  @ApiResponse({ status: 400, description: 'Bad request' })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized; Invalid api key provided',
+  })
+  @ApiResponse({
+    status: 422,
+    description: 'The address or coordinates given do not resolve',
+  })
+  @ApiResponse({ status: 500, description: 'Internal server error' })
+  @ApiResponse({ status: 502, description: 'The provider rejected the call or failed' })
+  @ApiResponse({ status: 503, description: 'The provider is rate limiting or unreachable' })
+  @ApiResponse({ status: 504, description: 'The provider did not answer in time' })
+  async geocode(@Query() query: GeocodeQueryDto) {
+    return this.fetchGeocodeData(query);
+  }
+
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @Throttle(getRateLimitConfig('geolocation'))
+  @Get('geocode/flexible')
+  @UsePipes(new ValidationPipe(VALIDATION_OPTIONS))
+  @ApiOperation({ summary: 'Proxy for a normalized Google Geocoding response' })
+  @ApiResponse({
+    status: 200,
+    description: 'Flexible address data retrieved successfully',
+  })
+  @ApiResponse({ status: 400, description: 'Bad request' })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized; Invalid api key provided',
+  })
+  @ApiResponse({
+    status: 422,
+    description: 'The address or coordinates given do not resolve',
+  })
+  @ApiResponse({ status: 500, description: 'Internal server error' })
+  @ApiResponse({ status: 502, description: 'The provider rejected the call or failed' })
+  @ApiResponse({ status: 503, description: 'The provider is rate limiting or unreachable' })
+  @ApiResponse({ status: 504, description: 'The provider did not answer in time' })
+  async geocodeFlexible(@Query() query: GeocodeQueryDto) {
+    const geocodeResponse = await this.fetchGeocodeData(query);
+    return this.toFlexibleAddressResponse(geocodeResponse);
   }
 
   private requireApiKey(): string {
@@ -175,13 +262,37 @@ export class GeolocationController {
     return apiKey;
   }
 
+  private async fetchGeocodeData(query: GeocodeQueryDto) {
+    const apiKey = this.requireApiKey();
+
+    return this.callUpstream('geocode', () =>
+      this.httpService.get(this.googleGeocodeApiUrl, {
+        params: {
+          address: query.address,
+          latlng:
+            query.latitude != null && query.longitude != null
+              ? `${query.latitude},${query.longitude}`
+              : undefined,
+          components: query.components,
+          bounds: query.bounds,
+          region: query.region,
+          language: query.language,
+          key: apiKey,
+        },
+      }),
+    );
+  }
+
   /**
    * Runs one call to Google behind the circuit breaker and turns anything that
    * goes wrong into a status of ours.
+   *
+   * Both proxied endpoints go through here: they used to carry two copies of
+   * the same error handling, and the copies had drifted apart.
    */
   private async callUpstream<T>(
     operation: string,
-    call: () => Observable<{ data: T }>,
+    call: () => import('rxjs').Observable<{ data: T }>,
   ): Promise<T> {
     if (this.circuit.isOpen()) {
       const retryAfterSeconds = Math.ceil(this.circuit.retryAfterMs() / 1000);
@@ -210,7 +321,7 @@ export class GeolocationController {
    *
    * The provider's own status and body used to be forwarded verbatim. That made
    * its 403 (restricted key, quota exhausted) indistinguishable from "your token
-   * is not valid" once this endpoint requires auth, and its 404 ("no result for
+   * is not valid" once these endpoints require auth, and its 404 ("no result for
    * these access points") indistinguishable from "no such route". The detail
    * stays in the logs; the caller gets a small, stable set of statuses.
    */
@@ -306,82 +417,6 @@ export class GeolocationController {
     );
   }
 
-  @Public()
-  @Get('geocode')
-  @UsePipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  )
-  @ApiOperation({ summary: 'Proxy for Google Geocoding API' })
-  @ApiResponse({ status: 200, description: 'Geocode data retrieved successfully' })
-  @ApiResponse({ status: 400, description: 'Bad request' })
-  @ApiResponse({ status: 500, description: 'Internal server error' })
-  async geocode(@Query() query: GeocodeQueryDto) {
-    try {
-      return await this.fetchGeocodeData(query);
-    } catch (error) {
-      this.handleGeocodeError(error);
-    }
-  }
-
-  @Public()
-  @Get('geocode/flexible')
-  @UsePipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  )
-  @ApiOperation({ summary: 'Proxy for a normalized Google Geocoding response' })
-  @ApiResponse({
-    status: 200,
-    description: 'Flexible address data retrieved successfully',
-  })
-  @ApiResponse({ status: 400, description: 'Bad request' })
-  @ApiResponse({ status: 500, description: 'Internal server error' })
-  async geocodeFlexible(@Query() query: GeocodeQueryDto) {
-    try {
-      const geocodeResponse = await this.fetchGeocodeData(query);
-      return this.toFlexibleAddressResponse(geocodeResponse);
-    } catch (error) {
-      this.handleGeocodeError(error);
-    }
-  }
-
-  private async fetchGeocodeData(query: GeocodeQueryDto) {
-    const apiKey = process.env.GOOGLE_GEOLOCATION_API_KEY;
-
-    if (!apiKey) {
-      throw new HttpException(
-        'Google Geolocation API key not configured',
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
-    }
-
-    const response = await firstValueFrom(
-      this.httpService.get(this.googleGeocodeApiUrl, {
-        params: {
-          address: query.address,
-          latlng:
-            query.latitude != null && query.longitude != null
-              ? `${query.latitude},${query.longitude}`
-              : undefined,
-          components: query.components,
-          bounds: query.bounds,
-          region: query.region,
-          language: query.language,
-          key: apiKey,
-        },
-      }),
-    );
-
-    return response.data;
-  }
-
   private toFlexibleAddressResponse(geocodeResponse: any) {
     const firstResult = geocodeResponse?.results?.[0];
     const flexibleAddress: Record<string, string> = {
@@ -418,20 +453,5 @@ export class GeolocationController {
     }
 
     return flexibleAddress;
-  }
-
-  private handleGeocodeError(error: any): never {
-    if (error.response) {
-      throw new HttpException(error.response.data, error.response.status);
-    }
-
-    if (error instanceof HttpException) {
-      throw error;
-    }
-
-    throw new HttpException(
-      'Failed to fetch geocode data',
-      HttpStatus.INTERNAL_SERVER_ERROR,
-    );
   }
 }

@@ -14,6 +14,8 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { dailycheckapp_country as Country } from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
 import { measurements as Measurement } from '@prisma/client';
+import { v1SchoolScope } from '../common/facility-scope';
+import { normalizeHealthId } from '../utility/utility';
 
 @Injectable()
 export class PublicService {
@@ -72,7 +74,7 @@ export class PublicService {
       facility_type: { code: 'health' },
       // A blank giga id is treated as "no filter" (matches `schools()`), but the
       // null guard always stays so unregistered rows never leak into the list.
-      giga_id_health: giga_id_health || { not: null },
+      giga_id_health: normalizeHealthId(giga_id_health) || { not: null },
       country_code: { in: countries },
     };
 
@@ -190,6 +192,7 @@ export class PublicService {
       country_code: {
         in: countries,
       },
+      AND: [v1SchoolScope()],
     };
 
     if (!giga_id_school) {
@@ -298,7 +301,10 @@ export class PublicService {
       annotation: measurement.annotation,
       Download: measurement.download,
       Upload: measurement.upload,
-      Latency: parseInt(measurement.latency.toString()),
+      Latency:
+        measurement.latency == null
+          ? null
+          : parseInt(measurement.latency.toString()),
       Results: cleanResults
         ? plainToInstance(PublicResultsDto, cleanResults)
         : undefined,

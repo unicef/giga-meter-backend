@@ -1,6 +1,7 @@
 import { HttpService } from '@nestjs/axios';
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AnalyticsService } from '../analytics/analytics.service';
 import {
   CreateSchoolRegistrationDto,
   RejectSchoolRegistrationDto,
@@ -9,12 +10,14 @@ import {
 } from './school-registration.dto';
 import { firstValueFrom } from 'rxjs';
 import { v4 as uuidv4 } from 'uuid';
+import { normalizeGigaId } from '../utility/utility';
 
 @Injectable()
 export class SchoolRegistrationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly httpService: HttpService,
+    @Optional() private readonly analytics?: AnalyticsService,
   ) {}
 
   async createRegistration(
@@ -59,13 +62,26 @@ export class SchoolRegistrationService {
         },
       });
 
+    // A school that was not in Giga's list, asked for from the app. Whether
+    // it could be sent on for verification is only known here.
+    this.analytics?.captureSchoolEvent(
+      'server_registration_request_created',
+      refreshedRegistration.giga_id_school,
+      null,
+      {
+        verification_status: refreshedRegistration.verification_status ?? null,
+        dispatch_failed: !!refreshedRegistration.verification_error,
+        country_iso3: registrationDto.country_iso3_code ?? null,
+      },
+    );
+
     return this.toResponseDto(refreshedRegistration);
   }
 
   async rejectRegistration(
     rejectionDto: RejectSchoolRegistrationDto,
   ): Promise<SchoolRegistrationResponseDto> {
-    const gigaId = this.normalizeGigaId(rejectionDto.giga_id_school);
+    const gigaId = normalizeGigaId(rejectionDto.giga_id_school);
     const now = new Date();
 
     const activeRegistration =
@@ -91,6 +107,13 @@ export class SchoolRegistrationService {
             verification_status: 'REJECTED',
           },
         });
+
+      this.analytics?.captureSchoolEvent(
+        'server_registration_rejected',
+        gigaId,
+        null,
+        { country_iso3: updatedRegistration.country_iso3_code ?? null },
+      );
 
       return this.toResponseDto(updatedRegistration);
     }
@@ -205,10 +228,6 @@ export class SchoolRegistrationService {
     }
 
     return 'Failed to dispatch registration to giga_sync';
-  }
-
-  private normalizeGigaId(gigaId: string): string {
-    return gigaId.toLowerCase().trim();
   }
 
   private normalizeSchoolId(schoolId: string): string {
