@@ -1,5 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { SchoolService } from './school.service';
+import {
+  CLAIM_HANDOVER_COOLDOWN_MS,
+  SchoolService,
+} from './school.service';
+import { AppInstanceClaimPendingException } from './app-instance-claim-pending.exception';
 import { PrismaService } from '../prisma/prisma.service';
 import { GeolocationUtility } from '../geolocation/geolocation.utility';
 import { DeviceIdService } from './device-id.service';
@@ -916,18 +920,27 @@ describe('SchoolService', () => {
 
   describe('claimAppInstance', () => {
     const INSTANCE = '6f1c2b8e-4d3a-4f5e-9a7b-1c2d3e4f5a6b';
+    const OTHER_INSTANCE = '0b8f7e6d-5c4b-4a39-8281-7f6e5d4c3b2a';
     let findFirst: jest.SpyInstance;
     let updateMany: jest.SpyInstance;
+    let measurementsFindFirst: jest.SpyInstance;
 
     beforeEach(() => {
       findFirst = jest.spyOn(prisma.dailycheckapp_school, 'findFirst');
       updateMany = jest
         .spyOn(prisma.dailycheckapp_school, 'updateMany')
         .mockResolvedValue({ count: 1 });
+      measurementsFindFirst = jest
+        .spyOn(prisma.measurements, 'findFirst')
+        .mockResolvedValue(null);
     });
 
-    it("gives a registration without one this install's ID", async () => {
-      findFirst.mockResolvedValue({ id: BigInt(5), app_instance_id: null });
+    it("gives a registration without one this install's ID and records the claim time", async () => {
+      findFirst.mockResolvedValue({
+        id: BigInt(5),
+        app_instance_id: null,
+        app_instance_claimed_at: null,
+      });
 
       const result = await service.claimAppInstance(
         ' user-1 ',
@@ -938,17 +951,28 @@ describe('SchoolService', () => {
       expect(findFirst).toHaveBeenCalledWith({
         where: { user_id: 'user-1' },
         orderBy: { id: 'desc' },
-        select: { id: true, app_instance_id: true },
+        select: {
+          id: true,
+          app_instance_id: true,
+          app_instance_claimed_at: true,
+        },
       });
       // Only while it still has none.
       expect(updateMany).toHaveBeenCalledWith({
         where: { id: BigInt(5), app_instance_id: null },
-        data: { app_instance_id: INSTANCE },
+        data: {
+          app_instance_id: INSTANCE,
+          app_instance_claimed_at: expect.any(Date),
+        },
       });
     });
 
     it('accepts the same claim again', async () => {
-      findFirst.mockResolvedValue({ id: BigInt(5), app_instance_id: INSTANCE });
+      findFirst.mockResolvedValue({
+        id: BigInt(5),
+        app_instance_id: INSTANCE,
+        app_instance_claimed_at: new Date(),
+      });
 
       await expect(
         service.claimAppInstance('user-1', INSTANCE),
@@ -956,25 +980,87 @@ describe('SchoolService', () => {
       expect(updateMany).not.toHaveBeenCalled();
     });
 
-    it('refuses a registration that has another app instance', async () => {
-      // Older apps copied one registration to every Windows user of a PC: the
-      // first to claim it keeps it, and the others register on their own.
+    it('refuses a registration with another app instance that has no claim timestamp', async () => {
+      // Rows created via POST or claimed before app_instance_claimed_at existed
+      // have no claim timestamp and are never handed over.
       findFirst.mockResolvedValue({
         id: BigInt(5),
-        app_instance_id: '0b8f7e6d-5c4b-4a39-8281-7f6e5d4c3b2a',
+        app_instance_id: OTHER_INSTANCE,
+        app_instance_claimed_at: null,
       });
 
       await expect(
         service.claimAppInstance('user-1', INSTANCE),
       ).rejects.toBeInstanceOf(ConflictException);
+      expect(measurementsFindFirst).not.toHaveBeenCalled();
       expect(updateMany).not.toHaveBeenCalled();
     });
 
-    it('refuses when another instance claimed it at the same moment', async () => {
-      findFirst.mockResolvedValue({ id: BigInt(5), app_instance_id: null });
+    it('refuses immediately with 409 when the current holder has sent a test', async () => {
+      findFirst.mockResolvedValue({
+        id: BigInt(5),
+        app_instance_id: OTHER_INSTANCE,
+        app_instance_claimed_at: new Date(),
+      });
+      measurementsFindFirst.mockResolvedValue({ id: BigInt(99) });
+
+      await expect(
+        service.claimAppInstance('user-1', INSTANCE),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(measurementsFindFirst).toHaveBeenCalledWith({
+        where: { app_instance_id: OTHER_INSTANCE },
+        select: { id: true },
+      });
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it('defers with 429 when another instance claimed recently and has not tested yet', async () => {
+      findFirst.mockResolvedValue({
+        id: BigInt(5),
+        app_instance_id: OTHER_INSTANCE,
+        app_instance_claimed_at: new Date(Date.now() - 10_000),
+      });
+
+      await expect(
+        service.claimAppInstance('user-1', INSTANCE),
+      ).rejects.toBeInstanceOf(AppInstanceClaimPendingException);
+      expect(measurementsFindFirst).toHaveBeenCalledTimes(1);
+      expect(measurementsFindFirst).toHaveBeenCalledWith({
+        where: { app_instance_id: OTHER_INSTANCE },
+        select: { id: true },
+      });
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it('defers with 429 when another instance wins a simultaneous claim', async () => {
+      findFirst.mockResolvedValue({
+        id: BigInt(5),
+        app_instance_id: null,
+        app_instance_claimed_at: null,
+      });
       updateMany.mockResolvedValue({ count: 0 });
       jest.spyOn(prisma.dailycheckapp_school, 'findUnique').mockResolvedValue({
-        app_instance_id: '0b8f7e6d-5c4b-4a39-8281-7f6e5d4c3b2a',
+        id: BigInt(5),
+        app_instance_id: OTHER_INSTANCE,
+        app_instance_claimed_at: new Date(),
+      } as any);
+
+      await expect(
+        service.claimAppInstance('user-1', INSTANCE),
+      ).rejects.toBeInstanceOf(AppInstanceClaimPendingException);
+    });
+
+    it('refuses with 409 when another instance wins a simultaneous claim with no timestamp', async () => {
+      findFirst.mockResolvedValue({
+        id: BigInt(5),
+        app_instance_id: null,
+        app_instance_claimed_at: null,
+      });
+      updateMany.mockResolvedValue({ count: 0 });
+      jest.spyOn(prisma.dailycheckapp_school, 'findUnique').mockResolvedValue({
+        id: BigInt(5),
+        app_instance_id: OTHER_INSTANCE,
+        app_instance_claimed_at: null,
       } as any);
 
       await expect(
@@ -982,8 +1068,83 @@ describe('SchoolService', () => {
       ).rejects.toBeInstanceOf(ConflictException);
     });
 
-    it('refuses an ID that belongs to another registration', async () => {
-      findFirst.mockResolvedValue({ id: BigInt(5), app_instance_id: null });
+    it('keeps deferring with 429 after cooldown if the retrying instance has not tested yet', async () => {
+      findFirst.mockResolvedValue({
+        id: BigInt(5),
+        app_instance_id: OTHER_INSTANCE,
+        app_instance_claimed_at: new Date(
+          Date.now() - CLAIM_HANDOVER_COOLDOWN_MS - 1_000,
+        ),
+      });
+      measurementsFindFirst.mockResolvedValue(null);
+
+      await expect(
+        service.claimAppInstance('user-1', INSTANCE),
+      ).rejects.toBeInstanceOf(AppInstanceClaimPendingException);
+      expect(measurementsFindFirst).toHaveBeenNthCalledWith(1, {
+        where: { app_instance_id: OTHER_INSTANCE },
+        select: { id: true },
+      });
+      expect(measurementsFindFirst).toHaveBeenNthCalledWith(2, {
+        where: { app_instance_id: INSTANCE },
+        select: { id: true },
+      });
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it('hands over the registration after cooldown when the holder never tested and the challenger has', async () => {
+      findFirst.mockResolvedValue({
+        id: BigInt(5),
+        app_instance_id: OTHER_INSTANCE,
+        app_instance_claimed_at: new Date(
+          Date.now() - CLAIM_HANDOVER_COOLDOWN_MS - 60_000,
+        ),
+      });
+      measurementsFindFirst.mockImplementation(async ({ where }: any) =>
+        where.app_instance_id === INSTANCE ? { id: BigInt(42) } : null,
+      );
+
+      const result = await service.claimAppInstance('user-1', INSTANCE);
+
+      expect(result).toEqual({ user_id: 'user-1', app_instance_id: INSTANCE });
+      expect(updateMany).toHaveBeenCalledWith({
+        where: { id: BigInt(5), app_instance_id: OTHER_INSTANCE },
+        data: {
+          app_instance_id: INSTANCE,
+          app_instance_claimed_at: expect.any(Date),
+        },
+      });
+    });
+
+    it('refuses handover with 409 if the challenger ID already belongs to another registration', async () => {
+      findFirst.mockResolvedValue({
+        id: BigInt(5),
+        app_instance_id: OTHER_INSTANCE,
+        app_instance_claimed_at: new Date(
+          Date.now() - CLAIM_HANDOVER_COOLDOWN_MS - 60_000,
+        ),
+      });
+      measurementsFindFirst.mockImplementation(async ({ where }: any) =>
+        where.app_instance_id === INSTANCE ? { id: BigInt(42) } : null,
+      );
+      updateMany.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError(
+          'Unique constraint failed on the fields: (`app_instance_id`)',
+          { code: 'P2002', clientVersion: 'test' },
+        ),
+      );
+
+      await expect(
+        service.claimAppInstance('user-1', INSTANCE),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('refuses an ID that belongs to another registration on initial claim', async () => {
+      findFirst.mockResolvedValue({
+        id: BigInt(5),
+        app_instance_id: null,
+        app_instance_claimed_at: null,
+      });
       updateMany.mockRejectedValue(
         new Prisma.PrismaClientKnownRequestError(
           'Unique constraint failed on the fields: (`app_instance_id`)',
