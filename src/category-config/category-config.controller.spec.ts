@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { authGuardDependencyMocks } from '../common/mock-objects';
 import { CategoryConfigController } from './category-config.controller';
 import { CategoryConfigService } from './category-config.service';
 import { AuthGuard } from '../auth/auth.guard';
@@ -88,6 +89,7 @@ describe('CategoryConfigController', () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [CategoryConfigController],
       providers: [
+        ...authGuardDependencyMocks,
         {
           provide: CategoryConfigService,
           useValue: mockCategoryConfigService,

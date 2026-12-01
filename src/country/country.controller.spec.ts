@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { authGuardDependencyMocks } from '../common/mock-objects';
 import { CountryController } from './country.controller';
 import { CountryService } from './country.service';
 import { AuthGuard } from '../auth/auth.guard';
@@ -29,6 +30,7 @@ describe('CountryController', () => {
     const app: TestingModule = await Test.createTestingModule({
       controllers: [CountryController],
       providers: [
+        ...authGuardDependencyMocks,
         CountryService,
         { provide: PrismaService, useValue: mockPrismaService },
         {

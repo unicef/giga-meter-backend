@@ -5,13 +5,27 @@ import { CategoryConfigController } from './category-config.controller';
 import { PrismaService } from '../prisma/prisma.service';
 import { HttpModule } from '@nestjs/axios';
 import { PrismaModule } from '../prisma/prisma.module';
+import { Global, Module } from '@nestjs/common';
+import { authGuardDependencyMocks } from '../common/mock-objects';
+import { DeviceTokenService } from '../auth/device-token.service';
+import { NonceService } from '../auth/nonce.service';
+import { HmacSignatureService } from '../auth/hmac-signature.service';
+
+// In the app these come from the global AuthModule; the controller's
+// AuthGuard needs them here.
+@Global()
+@Module({
+  providers: authGuardDependencyMocks,
+  exports: [DeviceTokenService, NonceService, HmacSignatureService],
+})
+class AuthGuardDependenciesModule {}
 
 describe('CategoryConfigModule', () => {
   let module: TestingModule;
 
   beforeEach(async () => {
     module = await Test.createTestingModule({
-      imports: [PrismaModule, CategoryConfigModule],
+      imports: [PrismaModule, AuthGuardDependenciesModule, CategoryConfigModule],
     })
     .overrideProvider(PrismaService).useValue({})
     .compile();

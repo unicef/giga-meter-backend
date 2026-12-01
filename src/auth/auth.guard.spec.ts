@@ -6,7 +6,10 @@ import { of } from 'rxjs';
 import { ValidateApiKeyDto } from './auth.dto';
 import { Reflector } from '@nestjs/core';
 import { CategoryConfigProvider } from '../common/category-config.provider';
-import { mockCategoryConfigProvider } from 'src/common/mock-objects';
+import {
+  authGuardDependencyMocks,
+  mockCategoryConfigProvider,
+} from 'src/common/mock-objects';
 import { PrismaService } from '../prisma/prisma.service';
 
 const mockHttpService = () => ({
@@ -24,6 +27,7 @@ describe('AuthGuard', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AuthGuard,
+        ...authGuardDependencyMocks,
         {
           provide: HttpService,
           useValue: mockHttpService(),

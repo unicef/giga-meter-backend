@@ -1,4 +1,7 @@
 import { toBigInt } from './common.utils';
+import { DeviceTokenService } from '../auth/device-token.service';
+import { NonceService } from '../auth/nonce.service';
+import { HmacSignatureService } from '../auth/hmac-signature.service';
 import { MetricsDto } from 'src/metrics/metrics.dto';
 import { MessagesDto } from 'src/messages/messages.dto';
 import { AdminSchoolDto } from 'src/admin/admin.dto';
@@ -984,3 +987,33 @@ export const mockCategoryConfigProvider = {
     responseFilters: {},
   }),
 };
+
+/**
+ * Stand-ins for the device-token, nonce and HMAC services that AuthGuard
+ * injects. Specs that register AuthGuard (as APP_GUARD or a provider) spread
+ * these into their providers so the guard can be built.
+ */
+export const authGuardDependencyMocks = [
+  {
+    provide: DeviceTokenService,
+    useValue: {
+      generateToken: async () => null,
+      validateToken: async () => null,
+      validateTokenForDevice: async () => false,
+    },
+  },
+  {
+    provide: NonceService,
+    useValue: {
+      validateAndConsumeNonce: async () => ({ valid: true }),
+      isNonceUsed: async () => false,
+    },
+  },
+  {
+    provide: HmacSignatureService,
+    useValue: {
+      validateSignature: async () => ({ valid: true }),
+      validateRequestIntegrity: async () => ({ valid: true }),
+    },
+  },
+];

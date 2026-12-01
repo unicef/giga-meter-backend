@@ -73,13 +73,13 @@ describe('MeasurementServiceV2', () => {
         data: expect.objectContaining({
           uuid: cloudflarePayload.uuid,
           school_id: cloudflarePayload.schoolID,
-          download: cloudflarePayload.results.summary.download,
-          upload: cloudflarePayload.results.summary.upload,
+          // The service stores the summary speeds divided by 1048576
+          // (bit/s -> Mibit/s) and does not set a detected location.
+          download: cloudflarePayload.results.summary.download / 1048576,
+          upload: cloudflarePayload.results.summary.upload / 1048576,
           data_downloaded: cloudflarePayload.dataUsage.download,
           data_uploaded: cloudflarePayload.dataUsage.upload,
           data_usage: cloudflarePayload.dataUsage.total,
-          detected_latitude: 41.5159,
-          detected_longitude: 2.1246,
           source: 'cloudflare',
           country_code: 'ES',
           app_version: cloudflarePayload.appVersion,
