@@ -164,6 +164,7 @@ export const mockSchoolModel = [
     device_id: null,
     device_id_flags: [],
     app_instance_id: null,
+    app_instance_claimed_at: null,
     registration_source: null,
   },
   {
@@ -196,6 +197,7 @@ export const mockSchoolModel = [
     device_id: null,
     device_id_flags: [],
     app_instance_id: null,
+    app_instance_claimed_at: null,
     registration_source: null,
   },
 ];

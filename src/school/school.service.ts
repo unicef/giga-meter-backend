@@ -29,8 +29,16 @@ import {
   DeviceIdService,
   DeviceSignals,
 } from './device-id.service';
+import { AppInstanceClaimPendingException } from './app-instance-claim-pending.exception';
 
 const ACTIVE = [{ is_active: null }, { is_active: true }];
+
+/**
+ * How long a newly claimed app instance with no measurements yet stays
+ * protected before an active retrying instance claiming the same registration
+ * can take it over (deferred handover for post-update double-start claims).
+ */
+export const CLAIM_HANDOVER_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Limits for the registration transaction (TECH-8828). Prisma's defaults (2 s
@@ -870,11 +878,22 @@ export class SchoolService {
    * install registered before app instances, which has a registration but no
    * ID and doesn't register again. Repeating the same claim is fine.
    *
-   * 409 when the registration already has another app instance's ID (older
-   * apps copied one registration to every Windows user of a PC, and the first
-   * of them to claim it keeps it; the others register on their own), or when
-   * this ID already belongs to another registration. 404 when there's no
-   * registration with this user_id.
+   * When the registration already has another app instance's ID:
+   * - 409 if the registration was not claimed via this endpoint (or was
+   *   claimed before app_instance_claimed_at existed), or if the current holder
+   *   has sent any measurement (a live install: older apps copied one
+   *   registration to every Windows user or cloned PC, so the second install
+   *   registers on its own).
+   * - 429 (retry later) if the holder has sent no measurements yet and either
+   *   the cooldown has not passed or this retrying instance has not sent any
+   *   measurement yet. The 2.0.4 app keeps using the registration and retries
+   *   on its next start instead of creating a duplicate row.
+   * - 200 (handover) once the holder has sent no measurements for at least
+   *   CLAIM_HANDOVER_COOLDOWN_MS and this retrying instance has sent at least
+   *   one measurement (the earlier claim was lost right after an update).
+   *
+   * 409 when this ID already belongs to another registration. 404 when there's
+   * no registration with this user_id.
    */
   async claimAppInstance(
     user_id: string,
@@ -890,7 +909,11 @@ export class SchoolService {
     const registration = await this.prisma.dailycheckapp_school.findFirst({
       where: { user_id: userId },
       orderBy: { id: 'desc' },
-      select: { id: true, app_instance_id: true },
+      select: {
+        id: true,
+        app_instance_id: true,
+        app_instance_claimed_at: true,
+      },
     });
     if (!registration) {
       throw new NotFoundException('No registration with this user_id');
@@ -899,27 +922,26 @@ export class SchoolService {
       return claimed;
     }
     if (registration.app_instance_id != null) {
-      throw new ConflictException(
-        'This registration belongs to another app instance',
+      return this.resolveClaimConflict(
+        {
+          id: registration.id,
+          app_instance_id: registration.app_instance_id,
+          app_instance_claimed_at: registration.app_instance_claimed_at,
+        },
+        instanceId,
+        claimed,
       );
     }
 
+    const now = new Date();
     try {
       // Only while it has none: two instances claiming at once can't both win.
       const { count } = await this.prisma.dailycheckapp_school.updateMany({
         where: { id: registration.id, app_instance_id: null },
-        data: { app_instance_id: instanceId },
+        data: { app_instance_id: instanceId, app_instance_claimed_at: now },
       });
-      if (count === 0) {
-        const now = await this.prisma.dailycheckapp_school.findUnique({
-          where: { id: registration.id },
-          select: { app_instance_id: true },
-        });
-        if (now?.app_instance_id !== instanceId) {
-          throw new ConflictException(
-            'This registration belongs to another app instance',
-          );
-        }
+      if (count > 0) {
+        return claimed;
       }
     } catch (error) {
       if (isUniqueViolation(error)) {
@@ -929,6 +951,121 @@ export class SchoolService {
       }
       throw error;
     }
+
+    // Another instance claimed it between our read and our update: re-read
+    // and apply the same conflict rules so simultaneous double starts defer
+    // cleanly instead of creating a duplicate row.
+    const current = await this.prisma.dailycheckapp_school.findUnique({
+      where: { id: registration.id },
+      select: {
+        id: true,
+        app_instance_id: true,
+        app_instance_claimed_at: true,
+      },
+    });
+    if (current?.app_instance_id === instanceId) {
+      return claimed;
+    }
+    if (!current?.app_instance_id) {
+      throw new ConflictException(
+        'This registration belongs to another app instance',
+      );
+    }
+    return this.resolveClaimConflict(
+      {
+        id: current.id,
+        app_instance_id: current.app_instance_id,
+        app_instance_claimed_at: current.app_instance_claimed_at,
+      },
+      instanceId,
+      claimed,
+    );
+  }
+
+  /**
+   * Decides whether a claim for a registration already held by another app
+   * instance should be refused (409), deferred for a later retry (429), or
+   * handed over once the earlier claim is proven abandoned.
+   */
+  private async resolveClaimConflict(
+    registration: {
+      id: bigint;
+      app_instance_id: string;
+      app_instance_claimed_at: Date | null;
+    },
+    instanceId: string,
+    claimed: { user_id: string; app_instance_id: string },
+  ): Promise<{ user_id: string; app_instance_id: string }> {
+    const holderId = registration.app_instance_id;
+
+    // Registrations created directly with an app_instance_id (POST) or claimed
+    // before app_instance_claimed_at existed have no claim timestamp and are
+    // never handed over.
+    if (!registration.app_instance_claimed_at) {
+      throw new ConflictException(
+        'This registration belongs to another app instance',
+      );
+    }
+
+    // Any measurement from the current holder proves it is a live install.
+    const holderTested = await this.prisma.measurements.findFirst({
+      where: { app_instance_id: holderId },
+      select: { id: true },
+    });
+    if (holderTested) {
+      throw new ConflictException(
+        'This registration belongs to another app instance',
+      );
+    }
+
+    const elapsedMs =
+      Date.now() - registration.app_instance_claimed_at.getTime();
+    if (elapsedMs < CLAIM_HANDOVER_COOLDOWN_MS) {
+      throw new AppInstanceClaimPendingException();
+    }
+
+    // Only hand over once the retrying instance itself has proven active.
+    const challengerTested = await this.prisma.measurements.findFirst({
+      where: { app_instance_id: instanceId },
+      select: { id: true },
+    });
+    if (!challengerTested) {
+      throw new AppInstanceClaimPendingException();
+    }
+
+    const now = new Date();
+    try {
+      const { count } = await this.prisma.dailycheckapp_school.updateMany({
+        where: { id: registration.id, app_instance_id: holderId },
+        data: { app_instance_id: instanceId, app_instance_claimed_at: now },
+      });
+      if (count === 0) {
+        const current = await this.prisma.dailycheckapp_school.findUnique({
+          where: { id: registration.id },
+          select: { app_instance_id: true },
+        });
+        if (current?.app_instance_id !== instanceId) {
+          throw new ConflictException(
+            'This registration belongs to another app instance',
+          );
+        }
+        return claimed;
+      }
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new ConflictException(
+          'This app instance ID belongs to another registration',
+        );
+      }
+      throw error;
+    }
+
+    console.warn(
+      `Registration ${registration.id} (user_id ${claimed.user_id}): ` +
+        `claimed app instance ${holderId} sent no tests after ` +
+        `${Math.floor(elapsedMs / (24 * 60 * 60 * 1000))}d; ` +
+        `handing it over to active app instance ${instanceId}`,
+    );
     return claimed;
   }
 
