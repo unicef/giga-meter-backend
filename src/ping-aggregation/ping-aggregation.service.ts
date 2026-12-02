@@ -7,12 +7,13 @@ import {
 import { PrismaService } from 'src/prisma/prisma.service';
 import { Prisma } from '@prisma/client';
 import {
+  GetEntityPingRecordsQueryDto,
   GetRawPingConnectivityDto,
   GetRawPingsQueryDto,
 } from './ping-aggregation.dto';
 import { plainToInstance } from 'class-transformer';
 import redisClient from 'src/utils/redis.client';
-import { normalizeGigaId } from 'src/utility/utility';
+import { normalizeGigaId, normalizeHealthId } from 'src/utility/utility';
 import {
   toV1PingRecord,
   v1SchoolScope,
@@ -25,6 +26,12 @@ import {
  * collapsing into one (school, NULL) bucket.
  */
 const DEVICE_ID_SQL = Prisma.sql`COALESCE(browser_id, 'registration:' || registration_id::text)`;
+
+/**
+ * Device key for the entity daily aggregate: the app instance when the ping
+ * carries one, else its registration, else the browser id.
+ */
+const ENTITY_DEVICE_KEY_SQL = Prisma.sql`COALESCE(p.app_instance_id, 'registration:' || p.registration_id::text, p.browser_id, 'unknown')`;
 
 @Injectable()
 export class PingAggregationService {
@@ -194,6 +201,19 @@ export class PingAggregationService {
         `Aggregation complete for ${totalDevicesProcessed} devices.`,
       );
 
+      // Facilities other than schools go to their own table. A failure there
+      // must not undo or hide the school summary above.
+      try {
+        const entityRows = await this.aggregateDailyEntityPingData(
+          start,
+          end,
+          insertStart,
+        );
+        this.logger.log(`Entity aggregation complete: ${entityRows} rows.`);
+      } catch (error) {
+        this.logger.error(`Entity ping aggregation failed: ${error?.message}`);
+      }
+
       return totalDevicesProcessed;
     } catch (error) {
       this.logger.error(error);
@@ -201,6 +221,155 @@ export class PingAggregationService {
     } finally {
       await redisClient.set('aggregation_scheduler_status', 'completed');
     }
+  }
+
+  /**
+   * Daily summary of the pings of facilities other than schools (health
+   * today), in the same window as the school summary, one row per facility
+   * and device. Upserts on (day, facility type, giga id, device), so running
+   * it again for a day refreshes that day's rows instead of duplicating them.
+   * Returns the number of rows written.
+   */
+  async aggregateDailyEntityPingData(
+    start: Date,
+    end: Date,
+    day: Date,
+  ): Promise<number> {
+    return this.prisma.$executeRaw`
+      INSERT INTO connectivity_ping_checks_daily_aggr_entity (
+        timestamp_date, facility_type_id, giga_id, country_code, device_key,
+        registration_id, app_instance_id, is_connected_true, is_connected_all,
+        uptime, unloaded_latency_avg
+      )
+      SELECT
+        ${day}, g.facility_type_id, g.giga_id,
+        CASE WHEN g.entity_type = 'health' THEN (
+          SELECT h.country_code FROM health h
+          WHERE h.health_id_giga = g.giga_id
+          ORDER BY (h.deleted IS NULL) DESC, h.id DESC
+          LIMIT 1
+        ) END,
+        g.device_key, g.registration_id, g.app_instance_id,
+        g.connected, g.all_pings,
+        (g.connected::double precision / g.all_pings) * 100,
+        g.latency_avg
+      FROM (
+        SELECT
+          p.facility_type_id,
+          ft.code AS entity_type,
+          p.giga_id_health AS giga_id,
+          ${ENTITY_DEVICE_KEY_SQL} AS device_key,
+          MAX(p.registration_id) AS registration_id,
+          MAX(p.app_instance_id) AS app_instance_id,
+          SUM(CASE WHEN p.is_connected THEN 1 ELSE 0 END)::int AS connected,
+          GREATEST(COUNT(DISTINCT p.app_local_uuid), 1)::int AS all_pings,
+          AVG(p.latency) AS latency_avg
+        FROM connectivity_ping_checks p
+        JOIN facility_type ft ON ft.id = p.facility_type_id
+        WHERE p.timestamp BETWEEN ${start} AND ${end}
+          AND ft.code <> 'school'
+          AND p.giga_id_health IS NOT NULL
+        GROUP BY p.facility_type_id, ft.code, p.giga_id_health, device_key
+      ) g
+      ON CONFLICT (timestamp_date, facility_type_id, giga_id, device_key)
+      DO UPDATE SET
+        country_code = EXCLUDED.country_code,
+        registration_id = EXCLUDED.registration_id,
+        app_instance_id = EXCLUDED.app_instance_id,
+        is_connected_true = EXCLUDED.is_connected_true,
+        is_connected_all = EXCLUDED.is_connected_all,
+        uptime = EXCLUDED.uptime,
+        unloaded_latency_avg = EXCLUDED.unloaded_latency_avg`;
+  }
+
+  /**
+   * The daily ping summaries of facilities other than schools, for
+   * GET /api/v1/ping-aggregation/entity-records. Same paging and meta as
+   * GET /records.
+   */
+  async getEntityPingRecords(query: GetEntityPingRecordsQueryDto) {
+    const { entity_type, giga_id, country_iso3_code, from, to } = query;
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 100;
+
+    const fromDate = new Date(from);
+    const toDate = new Date(to);
+    if (isNaN(fromDate.getTime()) || isNaN(toDate.getTime())) {
+      throw new BadRequestException('from and to both are required');
+    }
+
+    const code = (entity_type ?? 'health').toLowerCase();
+    const facilityType = await this.prisma.facility_type.findUnique({
+      where: { code },
+    });
+    if (!facilityType || facilityType.code === 'school') {
+      throw new BadRequestException(
+        `entity_type must be a facility type other than school, got "${code}"`,
+      );
+    }
+
+    const where: Prisma.ConnectivityPingChecksDailyAggrEntityWhereInput = {
+      facility_type_id: facilityType.id,
+      timestamp_date: { gte: fromDate, lte: toDate },
+    };
+    if (giga_id) where.giga_id = normalizeHealthId(giga_id);
+    if (country_iso3_code) {
+      const country = await this.prisma.country.findFirst({
+        where: {
+          iso3_format: { equals: country_iso3_code.trim(), mode: 'insensitive' },
+        },
+        select: { code: true },
+      });
+      if (!country) {
+        throw new BadRequestException(
+          `Unknown country_iso3_code "${country_iso3_code}"`,
+        );
+      }
+      where.country_code = country.code;
+    }
+
+    const aggregationSchedulerLastRunTime =
+      (await redisClient.get('aggregation_scheduler_last_run_time')) ||
+      'not_found';
+    const aggregationSchedulerStatus =
+      (await redisClient.get('aggregation_scheduler_status')) === 'on_going'
+        ? 'on_going'
+        : 'completed';
+
+    const [total, rows] = await Promise.all([
+      this.prisma.connectivityPingChecksDailyAggrEntity.count({ where }),
+      this.prisma.connectivityPingChecksDailyAggrEntity.findMany({
+        where,
+        orderBy: [{ timestamp_date: 'desc' }, { id: 'asc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+    ]);
+
+    return {
+      meta: {
+        page,
+        pageSize,
+        total,
+        aggregationSchedulerStatus,
+        aggregationSchedulerLastRunTime,
+      },
+      data: rows.map((row) => ({
+        id: row.id,
+        timestamp_date: row.timestamp_date,
+        entity_type: facilityType.code,
+        giga_id: row.giga_id,
+        country_code: row.country_code,
+        device_key: row.device_key,
+        registration_id: row.registration_id?.toString() ?? null,
+        app_instance_id: row.app_instance_id,
+        is_connected_true: row.is_connected_true,
+        is_connected_all: row.is_connected_all,
+        uptime: row.uptime,
+        unloaded_latency_avg: row.unloaded_latency_avg,
+        created_at: row.created_at,
+      })),
+    };
   }
 
   /**

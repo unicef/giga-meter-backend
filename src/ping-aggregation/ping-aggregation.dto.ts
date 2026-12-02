@@ -1,6 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsDateString, IsInt, IsString } from 'class-validator';
+import {
+  IsDateString,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from 'class-validator';
 
 export class GetRawPingsQueryDto {
   @ApiProperty({
@@ -207,4 +214,105 @@ export class PingRecordDto {
 export class PingRecordResponseDto {
   @ApiProperty({ type: [PingRecordDto] })
   data: PingRecordDto[];
+}
+
+export class GetEntityPingRecordsQueryDto {
+  @ApiPropertyOptional({
+    description: 'Facility type other than school. Default: health',
+    example: 'health',
+    default: 'health',
+  })
+  @IsOptional()
+  @IsString()
+  entity_type?: string = 'health';
+
+  @ApiPropertyOptional({
+    description: "The facility's Giga ID (for health, its health_id_giga)",
+  })
+  @IsOptional()
+  @IsString()
+  giga_id?: string;
+
+  @ApiPropertyOptional({
+    description: 'ISO3 code of the facility country, eg: KEN',
+  })
+  @IsOptional()
+  @IsString()
+  country_iso3_code?: string;
+
+  @ApiProperty({
+    description: 'First day of the range (UTC)',
+    example: new Date(new Date().setHours(0, 0, 0, 0) - 1)
+      .toISOString()
+      .substring(0, 10),
+  })
+  @IsDateString()
+  from: string;
+
+  @ApiProperty({
+    description: 'Last day of the range (UTC)',
+    example: new Date().toISOString().substring(0, 10),
+  })
+  @IsDateString()
+  to: string;
+
+  @ApiPropertyOptional({ description: 'Page number, from 1', default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number = 1;
+
+  @ApiPropertyOptional({
+    description: 'Rows per page (1-1000)',
+    default: 100,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  pageSize?: number = 100;
+}
+
+/** One row of connectivity_ping_checks_daily_aggr_entity. */
+class EntityPingCheckDto {
+  @ApiProperty()
+  id: number;
+  @ApiProperty({ description: 'Day the pings were aggregated for (UTC)' })
+  timestamp_date: Date;
+  @ApiProperty({ example: 'health' })
+  entity_type: string;
+  @ApiProperty({ description: "The facility's Giga ID" })
+  giga_id: string;
+  @ApiProperty({ nullable: true, description: 'Facility country (ISO2)' })
+  country_code: string | null;
+  @ApiProperty({
+    description:
+      'Device the pings came from: its app_instance_id, else ' +
+      '"registration:<registration_id>", else its browser id',
+    example: 'registration:42',
+  })
+  device_key: string;
+  @ApiProperty({ nullable: true })
+  registration_id: string | null;
+  @ApiProperty({ nullable: true })
+  app_instance_id: string | null;
+  @ApiProperty({ description: 'Pings that were connected' })
+  is_connected_true: number;
+  @ApiProperty({ description: 'All pings of the day' })
+  is_connected_all: number;
+  @ApiProperty({ description: 'is_connected_true / is_connected_all, in %' })
+  uptime: number;
+  @ApiProperty({ nullable: true, description: 'Average latency in ms' })
+  unloaded_latency_avg: number | null;
+  @ApiProperty()
+  created_at: Date;
+}
+
+export class GetEntityPingRecordsResponseDto {
+  @ApiProperty({ type: MetaDto })
+  meta: MetaDto;
+  @ApiProperty({ type: [EntityPingCheckDto] })
+  data: EntityPingCheckDto[];
 }

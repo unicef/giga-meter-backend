@@ -83,6 +83,13 @@ See [ADR 002](./adr/002-mlab-priority-locate-token.md).
 - `GET /api/v1/geolocation/geocode` and `/geocode/flexible` (app key): Geocoding proxy.
 - Env: `GOOGLE_GEOLOCATION_API_KEY`, `GEOLOCATION_CACHE_TTL_SECONDS` (optional, capped at 30 days), `GEOLOCATION_CACHE_OVERLAP` (optional).
 
+## Daily ping summaries
+
+- The daily job (`SchedulerService.aggregateDailyPingData`, 09/15/21/23 h) summarises the pings sent between 08:00 and 20:00 UTC.
+- Schools: `connectivity_ping_checks_daily_aggr`, read with `GET /api/v1/ping-aggregation/records`.
+- Other facility types (health today): `connectivity_ping_checks_daily_aggr_entity`, one row per facility (`giga_id`), device (`device_key` = `app_instance_id`, else `registration:<id>`, else browser id) and day, with the facility's `country_code` from its master row. It is written by an upsert, so re-running a day refreshes it. It is read with `GET /api/v1/ping-aggregation/entity-records?entity_type=health&giga_id=&country_iso3_code=&from=&to=&page=&pageSize=`, which uses the same `meta` (`aggregationSchedulerStatus`) as `/records`.
+- A failure in the entity summary is logged and leaves the school summary in place.
+
 ## Local data
 
 - Migrations: `npx prisma migrate deploy` / `migrate dev`

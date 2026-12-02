@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
   Query,
+  ValidationPipe,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -15,6 +16,8 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import {
+  GetEntityPingRecordsQueryDto,
+  GetEntityPingRecordsResponseDto,
   GetRawPingConnectivityDto,
   GetRawPingsQueryDto,
   GetRawPingsResponseDto,
@@ -87,6 +90,33 @@ export class PingAggregationController {
       this.logger.error(error);
       throw new HttpException(error, HttpStatus.BAD_REQUEST);
     }
+  }
+
+  @Get('entity-records')
+  @ApiOperation({
+    summary:
+      'Returns the daily ping summaries of facilities other than schools (health)',
+    description:
+      'One row per facility, device and day, aggregated by the same daily job ' +
+      'as GET /records (pings between 08:00 and 20:00 UTC). Schools stay in GET /records.',
+  })
+  @ApiOkResponse({
+    description: 'Daily ping summaries of the facilities',
+    type: GetEntityPingRecordsResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid entity_type, country, dates or paging',
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized; Invalid api key provided',
+  })
+  async getEntityRecords(
+    @Query(new ValidationPipe({ transform: true }))
+    query: GetEntityPingRecordsQueryDto,
+  ) {
+    return this.pingAggregationService.getEntityPingRecords(query);
   }
 
   @Get('raw-ping-records')
