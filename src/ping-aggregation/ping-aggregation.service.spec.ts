@@ -12,6 +12,12 @@ jest.mock('src/utils/redis.client', () => ({
 }));
 
 import { Prisma } from '@prisma/client';
+import { BadRequestException } from '@nestjs/common';
+
+const sqlOf = (call: any[]) => {
+  const [strings, ...values] = call;
+  return Prisma.sql(strings, ...values).sql;
+};
 
 describe('PingAggregationService', () => {
   let service: PingAggregationService;
@@ -27,7 +33,18 @@ describe('PingAggregationService', () => {
     dailycheckapp_school: {
       findMany: jest.fn(),
     },
+    connectivityPingChecksDailyAggrEntity: {
+      count: jest.fn(),
+      findMany: jest.fn(),
+    },
+    facility_type: {
+      findUnique: jest.fn(),
+    },
+    country: {
+      findFirst: jest.fn(),
+    },
     $queryRaw: jest.fn(),
+    $executeRaw: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -46,6 +63,7 @@ describe('PingAggregationService', () => {
     (redisClient.get as jest.Mock).mockResolvedValue(null);
     (redisClient.set as jest.Mock).mockResolvedValue('OK');
     mockPrismaService.dailycheckapp_school.findMany.mockResolvedValue([]);
+    mockPrismaService.$executeRaw.mockResolvedValue(0);
   });
 
   afterEach(() => {
@@ -449,6 +467,268 @@ describe('PingAggregationService', () => {
       mockPrismaService.$queryRaw.mockRejectedValue(error);
 
       await expect(service.aggregateDailyPingData()).rejects.toThrow(error);
+    });
+  });
+
+  describe('aggregateDailyEntityPingData', () => {
+
+    it('runs after the school summary, for the same window and day', async () => {
+      mockPrismaService.$queryRaw.mockResolvedValue([]);
+      mockPrismaService.$executeRaw.mockResolvedValue(3);
+
+      await service.aggregateDailyPingData(new Date('2026-11-20T10:00:00Z'));
+
+      expect(mockPrismaService.$executeRaw).toHaveBeenCalledTimes(1);
+      const [, ...values] = mockPrismaService.$executeRaw.mock.calls[0];
+      expect(values).toEqual(
+        expect.arrayContaining([
+          new Date('2026-11-20T00:00:00.000Z'),
+          new Date('2026-11-20T08:00:00.000Z'),
+          new Date('2026-11-20T19:59:59.999Z'),
+        ]),
+      );
+    });
+
+    it('keeps the school summary when the entity summary fails', async () => {
+      mockPrismaService.$queryRaw.mockResolvedValue([]);
+      mockPrismaService.$executeRaw.mockRejectedValue(new Error('boom'));
+
+      await expect(
+        service.aggregateDailyPingData(new Date('2026-11-20T10:00:00Z')),
+      ).resolves.toBe(0);
+    });
+
+    it('still runs when the school summary fails, then raises the school error', async () => {
+      const error = new Error('school boom');
+      mockPrismaService.$queryRaw.mockRejectedValue(error);
+      mockPrismaService.$executeRaw.mockResolvedValue(4);
+
+      await expect(
+        service.aggregateDailyPingData(new Date('2026-11-20T10:00:00Z')),
+      ).rejects.toThrow(error);
+      expect(mockPrismaService.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(redisClient.set).toHaveBeenLastCalledWith(
+        'aggregation_scheduler_status',
+        'completed',
+      );
+    });
+
+    it('upserts non-school pings per facility and device', async () => {
+      mockPrismaService.$executeRaw.mockResolvedValue(2);
+
+      const rows = await service.aggregateDailyEntityPingData(
+        new Date('2026-11-20T08:00:00Z'),
+        new Date('2026-11-20T19:59:59.999Z'),
+        new Date('2026-11-20T00:00:00Z'),
+      );
+
+      expect(rows).toBe(2);
+      const sql = sqlOf(mockPrismaService.$executeRaw.mock.calls[0]);
+      expect(sql).toContain('ft.code IN (');
+      const [strings, ...values] = mockPrismaService.$executeRaw.mock.calls[0];
+      expect(Prisma.sql(strings, ...values).values).toContain('health');
+      expect(sql).toContain('p.giga_id_health IS NOT NULL');
+      // The day is bound as UTC, whatever the session TimeZone.
+      expect(sql).toContain("(?::timestamptz AT TIME ZONE 'UTC')");
+      expect(sql).toContain('updated_at = CURRENT_TIMESTAMP');
+      expect(sql).toContain(
+        "COALESCE(p.app_instance_id, 'registration:' || p.registration_id::text, p.browser_id, 'unknown')",
+      );
+      expect(sql).toContain(
+        'ON CONFLICT (timestamp_date, facility_type_id, giga_id, device_key)',
+      );
+    });
+  });
+
+  describe('getEntityPingRecords', () => {
+    const query = { from: '2026-11-01', to: '2026-11-30' } as any;
+    const row = {
+      id: 7,
+      timestamp_date: new Date('2026-11-20T00:00:00Z'),
+      facility_type_id: 2,
+      giga_id: 'hf-1',
+      country_code: 'KE',
+      device_key: 'registration:42',
+      registration_id: BigInt(42),
+      app_instance_id: null,
+      is_connected_true: 9,
+      is_connected_all: 10,
+      uptime: 90,
+      unloaded_latency_avg: 21.5,
+      created_at: new Date('2026-11-20T09:00:00Z'),
+      updated_at: new Date('2026-11-20T21:00:00Z'),
+    };
+
+    beforeEach(() => {
+      mockPrismaService.facility_type.findUnique.mockResolvedValue({
+        id: 2,
+        code: 'health',
+      });
+      mockPrismaService.connectivityPingChecksDailyAggrEntity.count.mockResolvedValue(1);
+      mockPrismaService.connectivityPingChecksDailyAggrEntity.findMany.mockResolvedValue([row]);
+    });
+
+    it('returns the health rows with the /records meta', async () => {
+      (redisClient.get as jest.Mock).mockImplementation(async (key: string) =>
+        key === 'aggregation_scheduler_status' ? 'on_going' : '2026-11-20T21:00:00Z',
+      );
+
+      const result = await service.getEntityPingRecords({
+        ...query,
+        page: 2,
+        pageSize: 50,
+      });
+
+      expect(
+        mockPrismaService.connectivityPingChecksDailyAggrEntity.findMany,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            facility_type_id: 2,
+            timestamp_date: {
+              gte: new Date('2026-11-01'),
+              lte: new Date('2026-11-30'),
+            },
+          },
+          skip: 50,
+          take: 50,
+        }),
+      );
+      expect(result.meta).toEqual({
+        page: 2,
+        pageSize: 50,
+        total: 1,
+        aggregationSchedulerStatus: 'on_going',
+        aggregationSchedulerLastRunTime: '2026-11-20T21:00:00Z',
+      });
+      expect(result.data[0]).toEqual(
+        expect.objectContaining({
+          entity_type: 'health',
+          giga_id: 'hf-1',
+          registration_id: '42',
+          uptime: 90,
+          updated_at: new Date('2026-11-20T21:00:00Z'),
+        }),
+      );
+    });
+
+    it('filters by giga_id and by country, resolved from its ISO3 code', async () => {
+      mockPrismaService.country.findFirst.mockResolvedValue({ code: 'KE' });
+
+      await service.getEntityPingRecords({
+        ...query,
+        giga_id: '  hf-1 ',
+        country_iso3_code: 'ken',
+      });
+
+      const { where } =
+        mockPrismaService.connectivityPingChecksDailyAggrEntity.findMany.mock.calls[0][0];
+      expect(where.giga_id).toBe('hf-1');
+      expect(where.country_code).toBe('KE');
+    });
+
+    it('rejects facility types it has no summary for', async () => {
+      await expect(
+        service.getEntityPingRecords({ ...query, entity_type: 'clinic' }),
+      ).rejects.toThrow('entity_type must be one of: school, health');
+      expect(mockPrismaService.facility_type.findUnique).not.toHaveBeenCalled();
+
+      await service.getEntityPingRecords({ ...query, entity_type: ' HEALTH ' });
+      expect(mockPrismaService.facility_type.findUnique).toHaveBeenCalledWith({
+        where: { code: 'health' },
+      });
+    });
+
+    describe('entity_type=school', () => {
+      const schoolRow = {
+        id: 3,
+        timestamp_date: new Date('2026-11-20T00:00:00Z'),
+        giga_id_school: 'sch-1',
+        browser_id: 'registration:77',
+        device_id: 'dev-1',
+        app_instance_id: null,
+        is_connected_true: 4,
+        is_connected_all: 5,
+        uptime: 80,
+        unloaded_latency_avg: 12,
+        created_at: new Date('2026-11-20T21:00:00Z'),
+        country_code: 'KE',
+      };
+
+      beforeEach(() => {
+        mockPrismaService.facility_type.findUnique.mockResolvedValue({
+          id: 1,
+          code: 'school',
+        });
+        mockPrismaService.$queryRaw
+          .mockResolvedValueOnce([{ total: BigInt(1) }])
+          .mockResolvedValueOnce([schoolRow]);
+      });
+
+      it('reads the school summary in the same shape', async () => {
+        const result = await service.getEntityPingRecords({
+          ...query,
+          entity_type: 'school',
+        });
+
+        const sql = sqlOf(mockPrismaService.$queryRaw.mock.calls[1]);
+        expect(sql).toContain('FROM connectivity_ping_checks_daily_aggr a');
+        expect(
+          mockPrismaService.connectivityPingChecksDailyAggrEntity.findMany,
+        ).not.toHaveBeenCalled();
+        expect(result.meta.total).toBe(1);
+        expect(result.data[0]).toEqual(
+          expect.objectContaining({
+            entity_type: 'school',
+            giga_id: 'sch-1',
+            country_code: 'KE',
+            device_key: 'registration:77',
+            device_id: 'dev-1',
+            registration_id: '77',
+            uptime: 80,
+            updated_at: schoolRow.created_at,
+          }),
+        );
+      });
+
+      it('filters by the lowercased giga id and by the school country', async () => {
+        mockPrismaService.country.findFirst.mockResolvedValue({ code: 'KE' });
+
+        await service.getEntityPingRecords({
+          ...query,
+          entity_type: 'school',
+          giga_id: ' SCH-1 ',
+          country_iso3_code: 'KEN',
+          page: 3,
+          pageSize: 20,
+        });
+
+        const call = mockPrismaService.$queryRaw.mock.calls[1];
+        const { sql, values } = Prisma.sql(call[0], ...call.slice(1));
+        expect(sql).toContain('a.giga_id_school = ?');
+        expect(sql).toContain('s.country_code = ?');
+        expect(values).toEqual(expect.arrayContaining(['sch-1', 'KE', 20, 40]));
+      });
+    });
+
+    it('rejects a country code with LIKE wildcards without looking it up', async () => {
+      for (const country_iso3_code of ['K%N', 'K_N', 'KENYA']) {
+        await expect(
+          service.getEntityPingRecords({ ...query, country_iso3_code }),
+        ).rejects.toThrow(BadRequestException);
+      }
+      expect(mockPrismaService.country.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown country and missing dates', async () => {
+      mockPrismaService.country.findFirst.mockResolvedValue(null);
+      await expect(
+        service.getEntityPingRecords({ ...query, country_iso3_code: 'XXX' }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.getEntityPingRecords({ from: 'nope', to: '2026-11-30' } as any),
+      ).rejects.toThrow('from and to both are required');
     });
   });
 });
