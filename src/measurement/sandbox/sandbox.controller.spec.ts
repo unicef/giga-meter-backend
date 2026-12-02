@@ -1,9 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { authGuardDependencyMocks } from '../../common/mock-objects';
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { HttpModule } from '@nestjs/axios';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import { AuthGuard } from '../../auth/auth.guard';
+import { PrismaService } from '../../prisma/prisma.service';
 import { CategoryConfigProvider } from '../../common/category-config.provider';
 import { mockCategoryConfigProvider } from '../../common/mock-objects';
 import { MeasurementSandboxController } from './sandbox.controller';
@@ -37,6 +39,8 @@ describe('MeasurementSandboxController', () => {
     const app: TestingModule = await Test.createTestingModule({
       controllers: [MeasurementSandboxController],
       providers: [
+        ...authGuardDependencyMocks,
+        { provide: PrismaService, useValue: {} },
         MeasurementSandboxService,
         {
           provide: APP_GUARD,

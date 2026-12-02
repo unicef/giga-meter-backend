@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { health } from '@prisma/client';
+import { normalizeHealthId } from '../utility/utility';
 import { HealthDetailDto, HealthListItemDto } from './health.dto';
 
 @Injectable()
@@ -24,10 +25,16 @@ export class HealthService {
       deleted: null,
     };
 
-    if (country_code) {
+    // A key without write access sees only its countries, and none when it
+    // has none (same rule as the v1 lists).
+    if (!write_access) {
+      const allowed = allowed_countries ?? [];
+      if (country_code && !allowed.includes(country_code)) {
+        return [];
+      }
+      where.country_code = country_code ? country_code : { in: allowed };
+    } else if (country_code) {
       where.country_code = country_code;
-    } else if (!write_access && allowed_countries?.length) {
-      where.country_code = { in: allowed_countries };
     }
 
     // The "government ID" a user types can live in any of the three
@@ -63,12 +70,12 @@ export class HealthService {
     allowed_countries?: string[],
   ): Promise<HealthDetailDto> {
     const where: Record<string, any> = {
-      health_id_giga: giga_id,
+      health_id_giga: normalizeHealthId(giga_id),
       deleted: null,
     };
 
-    if (!write_access && allowed_countries?.length) {
-      where.country_code = { in: allowed_countries };
+    if (!write_access) {
+      where.country_code = { in: allowed_countries ?? [] };
     }
 
     const row = await this.prisma.health.findFirst({ where });
@@ -88,7 +95,7 @@ export class HealthService {
 
   async findActiveById(health_id_giga: string): Promise<health | null> {
     return this.prisma.health.findFirst({
-      where: { health_id_giga, deleted: null },
+      where: { health_id_giga: normalizeHealthId(health_id_giga), deleted: null },
     });
   }
 

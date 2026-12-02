@@ -1,3 +1,5 @@
+import { CategoryConfigProvider } from '../common/category-config.provider';
+import { mockCategoryConfigProvider } from '../common/mock-objects';
 import { Test, TestingModule } from '@nestjs/testing';
 import { CategoryConfigService } from './category-config.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -44,6 +46,7 @@ describe('CategoryConfigService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         CategoryConfigService,
+        { provide: CategoryConfigProvider, useValue: mockCategoryConfigProvider },
         {
           provide: PrismaService,
           useValue: mockPrismaService,

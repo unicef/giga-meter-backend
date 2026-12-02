@@ -30,8 +30,10 @@ export class MeasurementServiceV2 {
       (measurementDto.results?.summary as
         | { download?: number; upload?: number; latency?: number }
         | undefined) ?? {};
-    const downloadValue = this.toNumberOrUndefined(summary.download) / 1048576;
-    const uploadValue = this.toNumberOrUndefined(summary.upload) / 1048576;
+    // Cloudflare reports bit/s; measurements store speeds in kbit/s, like
+    // every other source (Giga Maps multiplies them by 1000 to get bit/s).
+    const downloadValue = this.toNumberOrUndefined(summary.download) / 1000;
+    const uploadValue = this.toNumberOrUndefined(summary.upload) / 1000;
     const latencyValue = this.toBigIntOrUndefined(summary.latency);
 
     const dataDownloaded = this.toNumberOrUndefined(

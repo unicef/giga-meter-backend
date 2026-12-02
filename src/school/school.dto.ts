@@ -79,6 +79,47 @@ export class SchoolDto {
 
   @ApiProperty({ required: false })
   is_verified?: boolean;
+
+  @ApiProperty({
+    required: false,
+    description: 'Motherboard serial. Stored, never returned.',
+  })
+  baseboard_serial?: string;
+
+  @ApiProperty({
+    required: false,
+    description: 'Internal disk serial. Stored, never returned.',
+  })
+  disk_serial?: string;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Windows install ID (MachineGuid). Stored, never returned; used to match a PC only when none of the hardware values can be used.',
+  })
+  machine_guid?: string;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'The physical PC this registration belongs to, given by the server.',
+  })
+  device_id?: string;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'UUID the app generates for this app instance (one install under one Windows user, for one registration). Registering again with the same one returns the same registration.',
+  })
+  app_instance_id?: string;
+
+  @ApiProperty({
+    required: false,
+    enum: ['manual', 'auto'],
+    description:
+      'manual: the user picked the school. auto: the app took the school from the registration this PC already has.',
+  })
+  registration_source?: string;
 }
 
 export class CheckNotifyDto {
@@ -136,6 +177,14 @@ export class CreateSchoolResponseDto {
 
   @ApiProperty()
   is_verified: boolean;
+
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    description:
+      'Device ID (TECH-8828) of this registration (app instance): the physical PC it is on. Null when it could not be worked out',
+  })
+  device_id?: string | null;
 }
 
 export class DeactivateDeviceDto {
@@ -182,6 +231,19 @@ export class DeactivateDeviceResponseDto {
   message?: string;
 }
 
+export class ClaimAppInstanceDto {
+  @ApiProperty({
+    description:
+      "The registration's user_id: the schoolUserId the app already holds.",
+  })
+  user_id: string;
+
+  @ApiProperty({
+    description: 'The UUID this app instance generated for itself.',
+  })
+  app_instance_id: string;
+}
+
 export class CheckDeviceStatusDto {
   @ApiProperty({
     description:
@@ -199,4 +261,12 @@ export class CheckDeviceStatusDto {
     description: 'Whether the device exists in the database',
   })
   exists: boolean;
+
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    description:
+      "Device ID (TECH-8828): the physical PC. The asking app instance's own registration's when app_instance_id is given and found, otherwise the latest matching registration's; absent when the device is not found",
+  })
+  device_id?: string | null;
 }

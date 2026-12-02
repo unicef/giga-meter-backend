@@ -2,13 +2,14 @@ import { Module } from '@nestjs/common';
 import { HttpModule } from '@nestjs/axios';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
-import { PrismaService } from './prisma/prisma.service';
+import { PrismaModule } from './prisma/prisma.module';
 import { MessagesService } from './messages/messages.service';
 import { MessagesController } from './messages/messages.controller';
 import { FlaggedSchoolService } from './flagged-school/flagged-school.service';
 import { FlaggedSchoolController } from './flagged-school/flagged-school.controller';
 import { SchoolController } from './school/school.controller';
 import { SchoolService } from './school/school.service';
+import { DeviceIdService } from './school/device-id.service';
 import { CountryController } from './country/country.controller';
 import { CountryV2Controller } from './country/country.v2.controller';
 import { CountryService } from './country/country.service';
@@ -34,6 +35,7 @@ import { CategoryConfigModule } from './category-config/category-config.module';
 import { CategoryConfigProvider } from './common/category-config.provider';
 import { AuthModule } from './auth/auth.module';
 import { IpMetadataModule } from './ip-metadata/ip-metadata.module';
+import { MlabModule } from './mlab/mlab.module';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { defaultRateLimitConfig } from './config/rate-limit.config';
 import { CacheModule } from '@nestjs/cache-manager';
@@ -52,6 +54,8 @@ import { SchoolRegistrationService } from './school-registration/school-registra
 import * as redisStore from 'cache-manager-redis-store';
 import { DeviceTokenController } from './auth/device-token.controller';
 import { DeviceTokenService } from './auth/device-token.service';
+import { AnalyticsModule } from './analytics/analytics.module';
+
 import { PingAggregationController } from './ping-aggregation/ping-aggregation.controller';
 import { PingAggregationService } from './ping-aggregation/ping-aggregation.service';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -68,6 +72,7 @@ import { NearestFacilityModule } from './nearest-facility/nearest-facility.modul
 
 @Module({
   imports: [
+    PrismaModule,
     HttpModule,
     ThrottlerModule.forRoot([defaultRateLimitConfig.default]),
     CacheModule.register({
@@ -87,6 +92,7 @@ import { NearestFacilityModule } from './nearest-facility/nearest-facility.modul
     CountryConfigModule,
     AuthModule,
     IpMetadataModule,
+    MlabModule,
     GeolocationModule,
     NearestSchoolModule,
     AdminMeterModule,
@@ -96,6 +102,7 @@ import { NearestFacilityModule } from './nearest-facility/nearest-facility.modul
     HealthModule,
     RegistrationModule,
     NearestFacilityModule,
+    AnalyticsModule,
   ],
   controllers: [
     AppController,
@@ -121,10 +128,10 @@ import { NearestFacilityModule } from './nearest-facility/nearest-facility.modul
   ],
   providers: [
     AppService,
-    PrismaService,
     MessagesService,
     FlaggedSchoolService,
     SchoolService,
+    DeviceIdService,
     SchoolMasterService,
     CountryService,
     MeasurementService,

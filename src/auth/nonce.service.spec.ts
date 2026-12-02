@@ -17,7 +17,6 @@ describe('NonceService', () => {
   beforeEach(async () => {
     // Reset environment variables
     process.env = { ...originalEnv };
-    process.env.DEVICE_TOKEN_NONCE_TTL = '3600'; // 1 hour for testing
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -95,7 +94,7 @@ describe('NonceService', () => {
           usedAt: expect.any(Number),
           originalNonce: expect.stringContaining('dGVzdC1ub25jZS0z'),
         }),
-        3600000 // TTL in milliseconds
+        7200000 // fixed 2-hour TTL, in milliseconds
       );
     });
 
@@ -300,38 +299,28 @@ describe('NonceService', () => {
     });
   });
 
-  describe('environment configuration', () => {
-    it('should use custom TTL from environment', async () => {
-      process.env.DEVICE_TOKEN_NONCE_TTL = '7200'; // 2 hours
-      
-      mockCacheManager.get.mockResolvedValue(null);
-      mockCacheManager.set.mockResolvedValue(undefined);
+  describe('TTL', () => {
+    // The TTL is fixed at 2 hours (the device token's lifetime); no
+    // environment variable changes it.
+    it.each(['3600', 'invalid-number', undefined])(
+      'keeps a used nonce for 2 hours whatever DEVICE_TOKEN_NONCE_TTL is (%s)',
+      async (ttl) => {
+        if (ttl === undefined) delete process.env.DEVICE_TOKEN_NONCE_TTL;
+        else process.env.DEVICE_TOKEN_NONCE_TTL = ttl;
 
-      const validNonce = 'dGVzdC1ub25jZS0zMi1ieXRlcy1mb3ItdGVzdGluZw==';
-      await service.validateAndConsumeNonce(validNonce, 'test-device');
+        mockCacheManager.get.mockResolvedValue(null);
+        mockCacheManager.set.mockResolvedValue(undefined);
 
-      expect(mockCacheManager.set).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.anything(),
-        7200000 // 2 hours in milliseconds
-      );
-    });
+        const validNonce = 'dGVzdC1ub25jZS0zMi1ieXRlcy1mb3ItdGVzdGluZw==';
+        await service.validateAndConsumeNonce(validNonce, 'test-device');
 
-    it('should use default TTL when environment variable is invalid', async () => {
-      process.env.DEVICE_TOKEN_NONCE_TTL = 'invalid-number';
-      
-      mockCacheManager.get.mockResolvedValue(null);
-      mockCacheManager.set.mockResolvedValue(undefined);
-
-      const validNonce = 'dGVzdC1ub25jZS0zMi1ieXRlcy1mb3ItdGVzdGluZw==';
-      await service.validateAndConsumeNonce(validNonce, 'test-device');
-
-      expect(mockCacheManager.set).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.anything(),
-        86400000 // 24 hours in milliseconds (default)
-      );
-    });
+        expect(mockCacheManager.set).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.anything(),
+          7200000,
+        );
+      },
+    );
   });
 
   describe('nonce key generation', () => {

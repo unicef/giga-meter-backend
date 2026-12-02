@@ -1,4 +1,7 @@
 import { toBigInt } from './common.utils';
+import { DeviceTokenService } from '../auth/device-token.service';
+import { NonceService } from '../auth/nonce.service';
+import { HmacSignatureService } from '../auth/hmac-signature.service';
 import { MetricsDto } from 'src/metrics/metrics.dto';
 import { MessagesDto } from 'src/messages/messages.dto';
 import { AdminSchoolDto } from 'src/admin/admin.dto';
@@ -158,6 +161,13 @@ export const mockSchoolModel = [
     windows_username: null,
     installed_path: null,
     wifi_connections: null,
+    baseboard_serial: null,
+    disk_serial: null,
+    machine_guid: null,
+    device_id: null,
+    device_id_flags: [],
+    app_instance_id: null,
+    registration_source: null,
   },
   {
     id: toBigInt(2),
@@ -183,6 +193,13 @@ export const mockSchoolModel = [
     windows_username: null,
     installed_path: null,
     wifi_connections: null,
+    baseboard_serial: null,
+    disk_serial: null,
+    machine_guid: null,
+    device_id: null,
+    device_id_flags: [],
+    app_instance_id: null,
+    registration_source: null,
   },
 ];
 
@@ -632,9 +649,22 @@ export const mockMeasurementModel = [
     jitter: null,
     packet_loss: null,
     network_quality_score: null,
+    offline_synced: false,
+    scheduled_slot: null,
+    scheduled_at: null,
+    device_name: null,
+    device_model: null,
+    device_manufacturer: null,
+    app_build_number: null,
+    os_version: null,
+    wifi_unavailable_reason: null,
+    ssid_source: null,
+    device_context: null,
     facility_type_id: null,
     registration_id: null,
     giga_id_health: null,
+    device_id: null,
+    app_instance_id: null,
   },
   {
     id: toBigInt(2),
@@ -677,9 +707,22 @@ export const mockMeasurementModel = [
     jitter: null,
     packet_loss: null,
     network_quality_score: null,
+    offline_synced: false,
+    scheduled_slot: null,
+    scheduled_at: null,
+    device_name: null,
+    device_model: null,
+    device_manufacturer: null,
+    app_build_number: null,
+    os_version: null,
+    wifi_unavailable_reason: null,
+    ssid_source: null,
+    device_context: null,
     facility_type_id: null,
     registration_id: null,
     giga_id_health: null,
+    device_id: null,
+    app_instance_id: null,
   },
   {
     id: toBigInt(3),
@@ -722,9 +765,22 @@ export const mockMeasurementModel = [
     jitter: null,
     packet_loss: null,
     network_quality_score: null,
+    offline_synced: false,
+    scheduled_slot: null,
+    scheduled_at: null,
+    device_name: null,
+    device_model: null,
+    device_manufacturer: null,
+    app_build_number: null,
+    os_version: null,
+    wifi_unavailable_reason: null,
+    ssid_source: null,
+    device_context: null,
     facility_type_id: null,
     registration_id: null,
     giga_id_health: null,
+    device_id: null,
+    app_instance_id: null,
   },
 ];
 
@@ -759,6 +815,14 @@ export const mockMeasurementFailedModel = [
     detected_location_accuracy: null,
     detected_location_distance: null,
     detected_location_is_flagged: false,
+    device_name: null,
+    device_model: null,
+    device_manufacturer: null,
+    app_build_number: null,
+    os_version: null,
+    wifi_unavailable_reason: null,
+    ssid_source: null,
+    device_context: null,
     facility_type_id: null,
     registration_id: null,
     giga_id_health: null,
@@ -793,6 +857,14 @@ export const mockMeasurementFailedModel = [
     detected_location_accuracy: null,
     detected_location_distance: null,
     detected_location_is_flagged: false,
+    device_name: null,
+    device_model: null,
+    device_manufacturer: null,
+    app_build_number: null,
+    os_version: null,
+    wifi_unavailable_reason: null,
+    ssid_source: null,
+    device_context: null,
     facility_type_id: null,
     registration_id: null,
     giga_id_health: null,
@@ -827,6 +899,14 @@ export const mockMeasurementFailedModel = [
     detected_location_accuracy: null,
     detected_location_distance: null,
     detected_location_is_flagged: false,
+    device_name: null,
+    device_model: null,
+    device_manufacturer: null,
+    app_build_number: null,
+    os_version: null,
+    wifi_unavailable_reason: null,
+    ssid_source: null,
+    device_context: null,
     facility_type_id: null,
     registration_id: null,
     giga_id_health: null,
@@ -907,3 +987,33 @@ export const mockCategoryConfigProvider = {
     responseFilters: {},
   }),
 };
+
+/**
+ * Stand-ins for the device-token, nonce and HMAC services that AuthGuard
+ * injects. Specs that register AuthGuard (as APP_GUARD or a provider) spread
+ * these into their providers so the guard can be built.
+ */
+export const authGuardDependencyMocks = [
+  {
+    provide: DeviceTokenService,
+    useValue: {
+      generateToken: async () => null,
+      validateToken: async () => null,
+      validateTokenForDevice: async () => false,
+    },
+  },
+  {
+    provide: NonceService,
+    useValue: {
+      validateAndConsumeNonce: async () => ({ valid: true }),
+      isNonceUsed: async () => false,
+    },
+  },
+  {
+    provide: HmacSignatureService,
+    useValue: {
+      validateSignature: async () => ({ valid: true }),
+      validateRequestIntegrity: async () => ({ valid: true }),
+    },
+  },
+];

@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { authGuardDependencyMocks } from '../common/mock-objects';
 import { AdminController } from './admin.controller';
 import { AdminService } from './admin.service';
 import { AuthGuard } from '../auth/auth.guard';
@@ -15,6 +16,7 @@ describe('AdminController', () => {
     const app: TestingModule = await Test.createTestingModule({
       controllers: [AdminController],
       providers: [
+        ...authGuardDependencyMocks,
         AdminService, 
         PrismaService, 
         AuthGuard,

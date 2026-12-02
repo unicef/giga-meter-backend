@@ -1,3 +1,10 @@
+import { timingSafeEqual } from 'crypto';
+
+// Wrap timingSafeEqual so the timing-safety test can check it is used.
+jest.mock('crypto', () => {
+  const actual = jest.requireActual('crypto');
+  return { ...actual, timingSafeEqual: jest.fn(actual.timingSafeEqual) };
+});
 import { Test, TestingModule } from '@nestjs/testing';
 import { HmacSignatureService, HmacValidationResult, HmacSignatureParams } from './hmac-signature.service';
 
@@ -86,11 +93,12 @@ describe('HmacSignatureService', () => {
     });
 
     it('should throw error for missing required parameters', () => {
+      // The service logs the cause and rethrows a generic error.
       expect(() => service.generateSignature({ token: '', nonce: 'test-nonce' }))
-        .toThrow('Token and nonce are required for HMAC signature generation');
+        .toThrow('HMAC signature generation failed');
       
       expect(() => service.generateSignature({ token: 'test-token', nonce: '' }))
-        .toThrow('Token and nonce are required for HMAC signature generation');
+        .toThrow('HMAC signature generation failed');
     });
   });
 
@@ -111,11 +119,20 @@ describe('HmacSignatureService', () => {
     });
 
     it('should reject invalid signature', async () => {
-      const invalidSignature = 'aW52YWxpZC1zaWduYXR1cmUtZm9yLXRlc3RpbmctcHVycG9zZXM=';
+      // Same length as a SHA-256 HMAC (32 bytes), different value.
+      const invalidSignature = Buffer.alloc(32, 1).toString('base64');
       const result = await service.validateSignature(invalidSignature, validParams);
       
       expect(result.isValid).toBe(false);
       expect(result.reason).toBe('HMAC signature mismatch');
+    });
+
+    it('should reject a signature of the wrong length', async () => {
+      const shortSignature = 'aW52YWxpZC1zaWduYXR1cmUtZm9yLXRlc3RpbmctcHVycG9zZXM=';
+      const result = await service.validateSignature(shortSignature, validParams);
+      
+      expect(result.isValid).toBe(false);
+      expect(result.reason).toBe('Invalid HMAC signature format');
     });
 
     it('should reject empty signature', async () => {
@@ -393,25 +410,19 @@ describe('HmacSignatureService', () => {
       
       const correctSignature = service.generateSignature(validParams);
       
-      // Create a signature that differs only in the last character
-      const incorrectSignature = correctSignature.slice(0, -1) + 
-        (correctSignature.slice(-1) === 'A' ? 'B' : 'A');
+      // Same length, one byte different
+      const bytes = Buffer.from(correctSignature, 'base64');
+      bytes[0] ^= 0xff;
+      const incorrectSignature = bytes.toString('base64');
       
-      // Both validations should take similar time (timing-safe)
-      const start1 = process.hrtime.bigint();
+      // Wall-clock timing is too noisy for a unit test; check that the
+      // comparison goes through crypto.timingSafeEqual instead.
+      (timingSafeEqual as jest.Mock).mockClear();
+
       await service.validateSignature(correctSignature, validParams);
-      const end1 = process.hrtime.bigint();
-      
-      const start2 = process.hrtime.bigint();
       await service.validateSignature(incorrectSignature, validParams);
-      const end2 = process.hrtime.bigint();
-      
-      const time1 = Number(end1 - start1);
-      const time2 = Number(end2 - start2);
-      
-      // Times should be similar (within reasonable variance)
-      // This is a basic test - in practice, timing attack prevention is more complex
-      expect(Math.abs(time1 - time2)).toBeLessThan(time1 * 0.5); // 50% variance tolerance
+
+      expect(timingSafeEqual).toHaveBeenCalledTimes(2);
     });
   });
 

@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { authGuardDependencyMocks } from '../common/mock-objects';
 import { SchoolController } from './school.controller';
 import { SchoolService } from './school.service';
 import { AuthGuard } from '../auth/auth.guard';
@@ -11,6 +12,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { CategoryConfigProvider } from '../common/category-config.provider';
 import { GeolocationUtility } from '../geolocation/geolocation.utility';
+import { DeviceIdService } from './device-id.service';
 
 describe('SchoolController', () => {
   let controller: SchoolController;
@@ -42,10 +44,12 @@ describe('SchoolController', () => {
     const app: TestingModule = await Test.createTestingModule({
       controllers: [SchoolController],
       providers: [
+        ...authGuardDependencyMocks,
         SchoolService,
         { provide: PrismaService, useValue: mockPrismaService },
         { provide: ConnectivityService, useValue: mockConnectivityService },
         { provide: GeolocationUtility, useValue: mockGeolocationUtility },
+        { provide: DeviceIdService, useValue: {} },
         {
           provide: CACHE_MANAGER,
           useValue: mockCacheManager,

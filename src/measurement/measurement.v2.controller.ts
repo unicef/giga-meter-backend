@@ -8,6 +8,7 @@ import {
   Post,
   Query,
   UseGuards,
+  ValidationPipe,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -19,18 +20,15 @@ import {
 import { v4 as uuidv4 } from 'uuid';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 
-import { MeasurementServiceV2 } from './measurement.service.v2';
 import { MeasurementService } from './measurement.service';
 import {
   AddMeasurementFacilityV2Dto,
-  CloudflareMeasurementDto,
   MeasurementFacilityV2Dto,
 } from './measurement.dto';
 import {
   AddRecordResponseDto,
   ApiSuccessResponseDto,
 } from '../common/common.dto';
-import { Public } from '../common/public.decorator';
 import { getRateLimitConfig } from '../config/rate-limit.config';
 import { AuthGuard } from '../auth/auth.guard';
 import { Countries, CountriesIso3, WriteAccess } from '../common/common.decorator';
@@ -43,7 +41,6 @@ import { validateGetMeasurementsParams } from './measurement-query-validation';
 @Throttle(getRateLimitConfig('measurements'))
 export class MeasurementV2Controller {
   constructor(
-    private readonly measurementServiceV2: MeasurementServiceV2,
     private readonly measurementService: MeasurementService,
   ) {}
 
@@ -60,7 +57,9 @@ export class MeasurementV2Controller {
     type: ApiSuccessResponseDto<AddRecordResponseDto>,
   })
   async createMeasurementFacilityV2(
-    @Body() dto: AddMeasurementFacilityV2Dto,
+    // Same validation as /batch gets from ParseArrayPipe.
+    @Body(new ValidationPipe({ transform: true, validateCustomDecorators: true }))
+    dto: AddMeasurementFacilityV2Dto,
   ): Promise<ApiSuccessResponseDto<AddRecordResponseDto>> {
     const response =
       await this.measurementService.createMeasurementFacilityV2(dto);
@@ -188,29 +187,5 @@ export class MeasurementV2Controller {
       write_access,
       countries,
     );
-  }
-
-  @Post('cloudflare')
-  @Public()
-  @ApiOperation({
-    summary: 'Register a Cloudflare measurement in the Giga Meter database',
-  })
-  @ApiResponse({
-    status: 201,
-    description: 'Measurement stored successfully',
-    type: ApiSuccessResponseDto<AddRecordResponseDto>,
-  })
-  async createCloudflareMeasurement(
-    @Body() measurementDto: CloudflareMeasurementDto,
-  ): Promise<ApiSuccessResponseDto<AddRecordResponseDto>> {
-    console.log('Received Cloudflare measurement:', measurementDto);
-    await this.measurementServiceV2.createCloudflareMeasurement(measurementDto);
-
-    return {
-      success: true,
-      data: { user_id: uuidv4() },
-      timestamp: new Date().toISOString(),
-      message: 'success',
-    };
   }
 }

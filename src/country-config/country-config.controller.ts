@@ -28,7 +28,12 @@ import {
 } from './country-config.dto';
 import { CountryConfigService } from './country-config.service';
 
-@ApiTags('Country Configuration')
+/**
+ * @deprecated No released version of the Giga Meter app calls these routes.
+ * The per-country measurement provider is resolved by protocol-config
+ * (`GET /api/v1/protocol-config/resolve`); use that instead.
+ */
+@ApiTags('Country Configuration (deprecated)')
 @ApiBearerAuth()
 @UseGuards(AuthGuard)
 @Controller('api/v1/country-config')
@@ -37,6 +42,7 @@ export class CountryConfigController {
 
   @Post()
   @ApiOperation({
+    deprecated: true,
     summary: 'Create a country configuration for a specific country',
   })
   @ApiResponse({
@@ -58,6 +64,7 @@ export class CountryConfigController {
 
   @Get()
   @ApiOperation({
+    deprecated: true,
     summary: 'List every country configuration sorted by country code',
   })
   @ApiQuery({
@@ -97,6 +104,7 @@ export class CountryConfigController {
 
   @Get(':id')
   @ApiOperation({
+    deprecated: true,
     summary: 'Get a single country configuration by its identifier',
   })
   @ApiResponse({
@@ -117,6 +125,7 @@ export class CountryConfigController {
   }
   @Get('/code/:code')
   @ApiOperation({
+    deprecated: true,
     summary: 'Get a single country configuration by its country code', 
   })
   @ApiResponse({
@@ -137,6 +146,7 @@ export class CountryConfigController {
   }
   @Patch('/code/:code')
   @ApiOperation({
+    deprecated: true,
     summary:
       'Update the measurement provider or options for a country configuration',
   })
@@ -161,6 +171,7 @@ export class CountryConfigController {
 
   @Patch(':id')
   @ApiOperation({
+    deprecated: true,
     summary:
       'Update the measurement provider or options for a country configuration',
   })
@@ -183,7 +194,10 @@ export class CountryConfigController {
   }
 
   @Delete(':id')
-  @ApiOperation({ summary: 'Delete an existing country configuration' })
+  @ApiOperation({
+    deprecated: true,
+    summary: 'Delete an existing country configuration',
+  })
   @ApiResponse({
     status: 200,
     description: 'Country configuration deleted successfully',
