@@ -16,6 +16,7 @@ CREATE TABLE "connectivity_ping_checks_daily_aggr_entity" (
     "uptime" DOUBLE PRECISION NOT NULL,
     "unloaded_latency_avg" DOUBLE PRECISION,
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "connectivity_ping_checks_daily_aggr_entity_pkey" PRIMARY KEY ("id")
 );

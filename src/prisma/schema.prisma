@@ -836,6 +836,7 @@ model ConnectivityPingChecksDailyAggrEntity {
   uptime               Float
   unloaded_latency_avg Float?
   created_at           DateTime      @default(now())
+  updated_at           DateTime      @default(now()) // set by the daily job on every refresh
   facility_type        facility_type @relation(fields: [facility_type_id], references: [id])
 
   @@unique([timestamp_date, facility_type_id, giga_id, device_key])

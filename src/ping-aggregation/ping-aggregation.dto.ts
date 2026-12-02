@@ -4,6 +4,7 @@ import {
   IsDateString,
   IsInt,
   IsOptional,
+  Matches,
   IsString,
   Max,
   Min,
@@ -218,7 +219,8 @@ export class PingRecordResponseDto {
 
 export class GetEntityPingRecordsQueryDto {
   @ApiPropertyOptional({
-    description: 'Facility type other than school. Default: health',
+    description:
+      'Facility type other than school. Only health is summarised today. Default: health',
     example: 'health',
     default: 'health',
   })
@@ -238,6 +240,9 @@ export class GetEntityPingRecordsQueryDto {
   })
   @IsOptional()
   @IsString()
+  @Matches(/^\s*[A-Za-z]{3}\s*$/, {
+    message: 'country_iso3_code must be a three-letter ISO3 code',
+  })
   country_iso3_code?: string;
 
   @ApiProperty({
@@ -306,8 +311,12 @@ class EntityPingCheckDto {
   uptime: number;
   @ApiProperty({ nullable: true, description: 'Average latency in ms' })
   unloaded_latency_avg: number | null;
-  @ApiProperty()
+  @ApiProperty({ description: 'When the row was first written' })
   created_at: Date;
+  @ApiProperty({
+    description: 'When the row was last refreshed by the daily job',
+  })
+  updated_at: Date;
 }
 
 export class GetEntityPingRecordsResponseDto {
