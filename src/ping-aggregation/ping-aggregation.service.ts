@@ -335,20 +335,17 @@ export class PingAggregationService {
     }
 
     const code = (entity_type ?? 'health').trim().toLowerCase();
-    const facilityType = ENTITY_FACILITY_TYPES.includes(code)
+    const accepted = ['school', ...ENTITY_FACILITY_TYPES];
+    const facilityType = accepted.includes(code)
       ? await this.prisma.facility_type.findUnique({ where: { code } })
       : null;
     if (!facilityType) {
       throw new BadRequestException(
-        `entity_type must be one of: ${ENTITY_FACILITY_TYPES.join(', ')}; got "${code}"`,
+        `entity_type must be one of: ${accepted.join(', ')}; got "${code}"`,
       );
     }
 
-    const where: Prisma.ConnectivityPingChecksDailyAggrEntityWhereInput = {
-      facility_type_id: facilityType.id,
-      timestamp_date: { gte: fromDate, lte: toDate },
-    };
-    if (giga_id) where.giga_id = normalizeHealthId(giga_id);
+    let countryCode: string | undefined;
     if (country_iso3_code) {
       // Letters only: an insensitive `equals` is an ILIKE, where % and _
       // would match some other country.
@@ -364,7 +361,7 @@ export class PingAggregationService {
           `Unknown country_iso3_code "${country_iso3_code}"`,
         );
       }
-      where.country_code = country.code;
+      countryCode = country.code;
     }
 
     const aggregationSchedulerLastRunTime =
@@ -374,6 +371,27 @@ export class PingAggregationService {
       (await redisClient.get('aggregation_scheduler_status')) === 'on_going'
         ? 'on_going'
         : 'completed';
+
+    const meta = {
+      page,
+      pageSize,
+      aggregationSchedulerStatus,
+      aggregationSchedulerLastRunTime,
+    };
+
+    if (facilityType.code === 'school') {
+      return this.getSchoolPingRecords(
+        { fromDate, toDate, giga_id, countryCode, page, pageSize },
+        meta,
+      );
+    }
+
+    const where: Prisma.ConnectivityPingChecksDailyAggrEntityWhereInput = {
+      facility_type_id: facilityType.id,
+      timestamp_date: { gte: fromDate, lte: toDate },
+    };
+    if (giga_id) where.giga_id = normalizeHealthId(giga_id);
+    if (countryCode) where.country_code = countryCode;
 
     const [total, rows] = await Promise.all([
       this.prisma.connectivityPingChecksDailyAggrEntity.count({ where }),
@@ -386,13 +404,7 @@ export class PingAggregationService {
     ]);
 
     return {
-      meta: {
-        page,
-        pageSize,
-        total,
-        aggregationSchedulerStatus,
-        aggregationSchedulerLastRunTime,
-      },
+      meta: { ...meta, total },
       data: rows.map((row) => ({
         id: row.id,
         timestamp_date: row.timestamp_date,
@@ -400,6 +412,7 @@ export class PingAggregationService {
         giga_id: row.giga_id,
         country_code: row.country_code,
         device_key: row.device_key,
+        device_id: null,
         registration_id: row.registration_id?.toString() ?? null,
         app_instance_id: row.app_instance_id,
         is_connected_true: row.is_connected_true,
@@ -409,6 +422,87 @@ export class PingAggregationService {
         created_at: row.created_at,
         updated_at: row.updated_at,
       })),
+    };
+  }
+
+  /**
+   * entity_type=school: the rows of the school summary
+   * (connectivity_ping_checks_daily_aggr, the table GET /records reads),
+   * in the same shape as the other facility types. The country comes from
+   * the school master row.
+   */
+  private async getSchoolPingRecords(
+    filter: {
+      fromDate: Date;
+      toDate: Date;
+      giga_id?: string;
+      countryCode?: string;
+      page: number;
+      pageSize: number;
+    },
+    meta: {
+      page: number;
+      pageSize: number;
+      aggregationSchedulerStatus: string;
+      aggregationSchedulerLastRunTime: string;
+    },
+  ) {
+    const { fromDate, toDate, giga_id, countryCode, page, pageSize } = filter;
+    const conditions = [
+      Prisma.sql`a.timestamp_date >= ${fromDate} AND a.timestamp_date <= ${toDate}`,
+    ];
+    if (giga_id) {
+      conditions.push(Prisma.sql`a.giga_id_school = ${normalizeGigaId(giga_id)}`);
+    }
+    if (countryCode) {
+      conditions.push(
+        Prisma.sql`EXISTS (SELECT 1 FROM school s WHERE s.giga_id_school = a.giga_id_school AND s.country_code = ${countryCode})`,
+      );
+    }
+    const where = Prisma.join(conditions, ' AND ');
+
+    const [[{ total }], rows] = await Promise.all([
+      this.prisma.$queryRaw<{ total: bigint }[]>`
+        SELECT COUNT(*) AS total
+        FROM connectivity_ping_checks_daily_aggr a
+        WHERE ${where}`,
+      this.prisma.$queryRaw<any[]>`
+        SELECT a.*, (
+          SELECT s.country_code FROM school s
+          WHERE s.giga_id_school = a.giga_id_school
+          ORDER BY (s.deleted IS NULL) DESC, s.id DESC
+          LIMIT 1
+        ) AS country_code
+        FROM connectivity_ping_checks_daily_aggr a
+        WHERE ${where}
+        ORDER BY a.timestamp_date DESC, a.id ASC
+        LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+    ]);
+
+    return {
+      meta: { ...meta, total: Number(total) },
+      data: rows.map((row) => {
+        const deviceKey: string = row.browser_id ?? 'unknown';
+        const registration = /^registration:(\d+)$/.exec(deviceKey);
+        return {
+          id: row.id,
+          timestamp_date: row.timestamp_date,
+          entity_type: 'school',
+          giga_id: row.giga_id_school,
+          country_code: row.country_code ?? null,
+          device_key: deviceKey,
+          device_id: row.device_id ?? null,
+          registration_id: registration ? registration[1] : null,
+          app_instance_id: row.app_instance_id ?? null,
+          is_connected_true: row.is_connected_true,
+          is_connected_all: row.is_connected_all,
+          uptime: row.uptime,
+          unloaded_latency_avg: row.unloaded_latency_avg,
+          created_at: row.created_at,
+          // The school summary is rewritten, not updated, on each run.
+          updated_at: row.created_at,
+        };
+      }),
     };
   }
 

@@ -94,11 +94,11 @@ export class PingAggregationController {
 
   @Get('entity-records')
   @ApiOperation({
-    summary:
-      'Returns the daily ping summaries of facilities other than schools (health)',
+    summary: 'Returns the daily ping summaries of health facilities or schools',
     description:
-      'One row per facility, device and day, aggregated by the same daily job ' +
-      'as GET /records (pings between 08:00 and 20:00 UTC). Schools stay in GET /records.',
+      'One row per facility, device and day, from the daily job (pings between ' +
+      '08:00 and 20:00 UTC), in the same shape for every entity_type. ' +
+      'entity_type=school reads the school summary that GET /records returns.',
   })
   @ApiOkResponse({
     description: 'Daily ping summaries of the facilities',

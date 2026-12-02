@@ -88,6 +88,7 @@ See [ADR 002](./adr/002-mlab-priority-locate-token.md).
 - The daily job (`SchedulerService.aggregateDailyPingData`, 09/15/21/23 h) summarises the pings sent between 08:00 and 20:00 UTC.
 - Schools: `connectivity_ping_checks_daily_aggr`, read with `GET /api/v1/ping-aggregation/records`.
 - Other facility types (health today): `connectivity_ping_checks_daily_aggr_entity`, one row per facility (`giga_id`), device (`device_key` = `app_instance_id`, else `registration:<id>`, else browser id) and day, with the facility's `country_code` from its master row. It is written by an upsert, so re-running a day refreshes it (`updated_at` shows the last refresh). It is read with `GET /api/v1/ping-aggregation/entity-records?entity_type=health&giga_id=&country_iso3_code=&from=&to=&page=&pageSize=`, which uses the same `meta` (`aggregationSchedulerStatus`) as `/records`.
+- `entity-records` also takes `entity_type=school`: it then reads `connectivity_ping_checks_daily_aggr` (the same rows as `/records`) and returns them in the same shape, with the school's `country_code` from `school`, `device_key` = `browser_id`, and `device_id`.
 - Only `health` is summarised today; `entity_type` rejects other values with 400.
 - The school and entity summaries run independently: a failure in either is logged and does not skip or undo the other.
 

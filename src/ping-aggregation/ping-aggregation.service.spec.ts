@@ -14,6 +14,11 @@ jest.mock('src/utils/redis.client', () => ({
 import { Prisma } from '@prisma/client';
 import { BadRequestException } from '@nestjs/common';
 
+const sqlOf = (call: any[]) => {
+  const [strings, ...values] = call;
+  return Prisma.sql(strings, ...values).sql;
+};
+
 describe('PingAggregationService', () => {
   let service: PingAggregationService;
   let prisma: PrismaService;
@@ -466,10 +471,6 @@ describe('PingAggregationService', () => {
   });
 
   describe('aggregateDailyEntityPingData', () => {
-    const sqlOf = (call: any[]) => {
-      const [strings, ...values] = call;
-      return Prisma.sql(strings, ...values).sql;
-    };
 
     it('runs after the school summary, for the same window and day', async () => {
       mockPrismaService.$queryRaw.mockResolvedValue([]);
@@ -626,17 +627,87 @@ describe('PingAggregationService', () => {
       expect(where.country_code).toBe('KE');
     });
 
-    it('rejects school and facility types the job does not summarise', async () => {
-      for (const entity_type of ['school', 'clinic']) {
-        await expect(
-          service.getEntityPingRecords({ ...query, entity_type }),
-        ).rejects.toThrow('entity_type must be one of: health');
-      }
+    it('rejects facility types it has no summary for', async () => {
+      await expect(
+        service.getEntityPingRecords({ ...query, entity_type: 'clinic' }),
+      ).rejects.toThrow('entity_type must be one of: school, health');
       expect(mockPrismaService.facility_type.findUnique).not.toHaveBeenCalled();
 
       await service.getEntityPingRecords({ ...query, entity_type: ' HEALTH ' });
       expect(mockPrismaService.facility_type.findUnique).toHaveBeenCalledWith({
         where: { code: 'health' },
+      });
+    });
+
+    describe('entity_type=school', () => {
+      const schoolRow = {
+        id: 3,
+        timestamp_date: new Date('2026-11-20T00:00:00Z'),
+        giga_id_school: 'sch-1',
+        browser_id: 'registration:77',
+        device_id: 'dev-1',
+        app_instance_id: null,
+        is_connected_true: 4,
+        is_connected_all: 5,
+        uptime: 80,
+        unloaded_latency_avg: 12,
+        created_at: new Date('2026-11-20T21:00:00Z'),
+        country_code: 'KE',
+      };
+
+      beforeEach(() => {
+        mockPrismaService.facility_type.findUnique.mockResolvedValue({
+          id: 1,
+          code: 'school',
+        });
+        mockPrismaService.$queryRaw
+          .mockResolvedValueOnce([{ total: BigInt(1) }])
+          .mockResolvedValueOnce([schoolRow]);
+      });
+
+      it('reads the school summary in the same shape', async () => {
+        const result = await service.getEntityPingRecords({
+          ...query,
+          entity_type: 'school',
+        });
+
+        const sql = sqlOf(mockPrismaService.$queryRaw.mock.calls[1]);
+        expect(sql).toContain('FROM connectivity_ping_checks_daily_aggr a');
+        expect(
+          mockPrismaService.connectivityPingChecksDailyAggrEntity.findMany,
+        ).not.toHaveBeenCalled();
+        expect(result.meta.total).toBe(1);
+        expect(result.data[0]).toEqual(
+          expect.objectContaining({
+            entity_type: 'school',
+            giga_id: 'sch-1',
+            country_code: 'KE',
+            device_key: 'registration:77',
+            device_id: 'dev-1',
+            registration_id: '77',
+            uptime: 80,
+            updated_at: schoolRow.created_at,
+          }),
+        );
+      });
+
+      it('filters by the lowercased giga id and by the school country', async () => {
+        mockPrismaService.country.findFirst.mockResolvedValue({ code: 'KE' });
+
+        await service.getEntityPingRecords({
+          ...query,
+          entity_type: 'school',
+          giga_id: ' SCH-1 ',
+          country_iso3_code: 'KEN',
+          page: 3,
+          pageSize: 20,
+        });
+
+        const call = mockPrismaService.$queryRaw.mock.calls[1];
+        const { sql, values } = Prisma.sql(call[0], ...call.slice(1));
+        expect(sql).toContain('a.giga_id_school = ?');
+        expect(sql).toContain('s.country_code = ?');
+        expect(values).toEqual(expect.arrayContaining(['sch-1', 'KE', 20, 40]));
       });
     });
 

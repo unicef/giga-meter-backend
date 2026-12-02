@@ -220,7 +220,7 @@ export class PingRecordResponseDto {
 export class GetEntityPingRecordsQueryDto {
   @ApiPropertyOptional({
     description:
-      'Facility type other than school. Only health is summarised today. Default: health',
+      'Facility type: health, or school (read from the school summary that GET /records uses). Default: health',
     example: 'health',
     default: 'health',
   })
@@ -286,7 +286,7 @@ class EntityPingCheckDto {
   id: number;
   @ApiProperty({ description: 'Day the pings were aggregated for (UTC)' })
   timestamp_date: Date;
-  @ApiProperty({ example: 'health' })
+  @ApiProperty({ example: 'health', enum: ['health', 'school'] })
   entity_type: string;
   @ApiProperty({ description: "The facility's Giga ID" })
   giga_id: string;
@@ -299,6 +299,12 @@ class EntityPingCheckDto {
     example: 'registration:42',
   })
   device_key: string;
+  @ApiProperty({
+    nullable: true,
+    description:
+      "The PC's device ID (schools only; null for other facility types)",
+  })
+  device_id: string | null;
   @ApiProperty({ nullable: true })
   registration_id: string | null;
   @ApiProperty({ nullable: true })
