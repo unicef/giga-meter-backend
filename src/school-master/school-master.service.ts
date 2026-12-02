@@ -14,9 +14,12 @@ export class SchoolMasterService {
     country_code: string,
     school_id: string,
   ): Promise<SchoolMasterDto[]> {
+    // The app sends the ID as typed: a space before or after it would
+    // otherwise make a correct ID come back as not found.
+    const schoolId = school_id.trim();
     const schools = await this.prisma.school.findMany({
       where: {
-        external_id: { equals: school_id, mode: 'insensitive' },
+        external_id: { equals: schoolId, mode: 'insensitive' },
         country_code,
         is_active: true,
         deleted: null,
@@ -29,7 +32,7 @@ export class SchoolMasterService {
 
     const schoolRegistration = await this.prisma.school_new_registration.findFirst({
       where: {
-        school_id: { equals: school_id, mode: 'insensitive' },
+        school_id: { equals: schoolId, mode: 'insensitive' },
         deleted: null,
       },
     });
