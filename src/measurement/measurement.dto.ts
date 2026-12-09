@@ -751,7 +751,11 @@ export class MeasurementDto {
   })
   scheduled_at?: Date;
 
-  @ApiProperty({ required: false, description: 'Device name' })
+  @ApiProperty({
+    required: false,
+    description:
+      'Device (computer) name. Only returned to GIGA_METER and ADMIN API keys',
+  })
   device_name?: string;
 
   @ApiProperty({ required: false, description: 'Device model' })
@@ -794,7 +798,9 @@ export class MeasurementDto {
       'cpu_load_percent, memory_available_mb, disk_free_mb, ' +
       'device_uptime_seconds, device_start_time, plus the stable per-unit ' +
       'hardware identifiers baseboard_serial, disk_serial and machine_guid. ' +
-      'Keys outside that list are dropped on write',
+      'Keys outside that list are dropped on write. default_gateway, ' +
+      'dns_servers, baseboard_serial, disk_serial and machine_guid are only ' +
+      'returned to GIGA_METER and ADMIN API keys',
   })
   device_context?: Record<string, any>;
 
