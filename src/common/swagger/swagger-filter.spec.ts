@@ -110,4 +110,43 @@ describe('filterSwaggerDocByCategory', () => {
     expect(userSchema.properties).toHaveProperty('name');
     expect(userSchema.properties).not.toHaveProperty('password');
   });
+
+  describe('device identifiers', () => {
+    beforeEach(() => {
+      mockDocument.paths['/measurements'] = {
+        get: { responses: { '200': { description: 'Measurements', content: { 'application/json': { schema: { $ref: '#/components/schemas/Measurement' } } } } } },
+      };
+      mockDocument.components.schemas.Measurement = {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          device_name: { type: 'string' },
+          device_model: { type: 'string' },
+          device_context: { type: 'object' },
+        },
+      };
+    });
+
+    const configFor = (name: string): CategoryConfigType => ({
+      name,
+      swagger: { visible: true },
+      allowedAPIs: [{ url: '/measurements', methods: ['GET'] }],
+      responseFilters: { exclude: [] },
+      allowedCountries: [],
+    }) as any;
+
+    it('leaves device_name out of the PUBLIC docs', () => {
+      const filtered = filterSwaggerDocByCategory(mockDocument, configFor('PUBLIC'));
+      const props = (filtered.components.schemas.Measurement as any).properties;
+      expect(props).not.toHaveProperty('device_name');
+      expect(props).toHaveProperty('device_model');
+      expect(props).toHaveProperty('device_context');
+    });
+
+    it('keeps device_name in the GIGA_METER docs', () => {
+      const filtered = filterSwaggerDocByCategory(mockDocument, configFor('GIGA_METER'));
+      const props = (filtered.components.schemas.Measurement as any).properties;
+      expect(props).toHaveProperty('device_name');
+    });
+  });
 });

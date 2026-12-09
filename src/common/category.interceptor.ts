@@ -7,6 +7,10 @@ import {
 import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { CategoryConfigProvider } from './category-config.provider';
+import {
+  canSeeDeviceIdentifiers,
+  redactDeviceIdentifiers,
+} from './device-identifiers.redaction';
 
 @Injectable()
 export class CategoryResponseInterceptor implements NestInterceptor {
@@ -25,26 +29,53 @@ export class CategoryResponseInterceptor implements NestInterceptor {
         }
         const responseFilters = await this.getResponseFilters(category, path);
 
-        if (!(responseFilters?.include?.length || responseFilters?.exclude?.length)) {
-          return response;
-        }
-        const data = response?.data;
-        // If data is an array, filter each object
-        if (Array.isArray(data)) {
-          response.data = await Promise.all(data.map(item => this.filterObjectByCategory(item, responseFilters)));
-          return response;
+        if (
+          responseFilters?.include?.length ||
+          responseFilters?.exclude?.length
+        ) {
+          const data = response?.data;
+          // If data is an array, filter each object
+          if (Array.isArray(data)) {
+            response.data = await Promise.all(
+              data.map((item) =>
+                this.filterObjectByCategory(item, responseFilters),
+              ),
+            );
+          } else if (typeof data === 'object') {
+            // If data is an object, filter its properties
+            response.data = await this.filterObjectByCategory(
+              data,
+              responseFilters,
+            );
+          }
+          // If data is a primitive value, it is left as is
         }
 
-        // If data is an object, filter its properties
-        if (typeof data === 'object') {
-          response.data = await this.filterObjectByCategory(data, responseFilters);
-          return response;
-        }
-
-        // If data is a primitive value, return as is
-        return response;
+        return this.redactDeviceIdentifiersFor(response, category);
       }),
     );
+  }
+
+  /**
+   * Removes device-identifying fields for every category not allowed to see
+   * them, whatever the configured response filters say. See
+   * device-identifiers.redaction.ts.
+   */
+  private redactDeviceIdentifiersFor(response: any, category: string): any {
+    if (canSeeDeviceIdentifiers(category)) {
+      return response;
+    }
+    const data = response?.data;
+    if (Array.isArray(data)) {
+      return {
+        ...response,
+        data: data.map((item) => redactDeviceIdentifiers(item)),
+      };
+    }
+    if (data && typeof data === 'object') {
+      return { ...response, data: redactDeviceIdentifiers(data) };
+    }
+    return response;
   }
 
   private async filterObjectByCategory(obj: any, responseFilters: any): Promise<any> {
