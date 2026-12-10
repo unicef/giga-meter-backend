@@ -164,4 +164,140 @@ describe('CategoryResponseInterceptor', () => {
     const finalResult = await result;
     expect(finalResult.data).toEqual({ id: 1, name: 'test' });
   });
+
+  describe('device identifiers', () => {
+    // Only PUBLIC gets them removed; every other category keeps them.
+    const KEEP = ['GIGA_METER', 'ADMIN', 'GOV', 'GIGA_APPS', 'GIGA_METER_APP'];
+    const measurement = () => ({
+      id: '1',
+      Download: 12.5,
+      device_name: 'LAB-PC-07',
+      device_context: {
+        connection_type: 'wifi',
+        default_gateway: '192.168.1.1',
+        dns_servers: ['192.168.1.1'],
+        baseboard_serial: 'BSN123',
+        disk_serial: 'DSN456',
+        machine_guid: '0f8fad5b-d9cb-469f-a165-70867728950e',
+      },
+    });
+    const redacted = {
+      id: '1',
+      Download: 12.5,
+      device_context: { connection_type: 'wifi' },
+    };
+
+    const run = async (request: any, response: any) => {
+      const result = await firstValueFrom(
+        interceptor.intercept(mockExecutionContext(request), mockCallHandler(response)),
+      );
+      return await result;
+    };
+
+    it('removes them from a PUBLIC list even with no response filters', async () => {
+      configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
+
+      const result = await run(
+        { category: 'PUBLIC', path: '/api/v1/measurements' },
+        { success: true, data: [measurement(), measurement()] },
+      );
+
+      expect(result.success).toBe(true);
+      expect(result.data).toEqual([redacted, redacted]);
+    });
+
+    it('removes them after the configured filters run', async () => {
+      configProvider.getCategoryConfig.mockResolvedValue({
+        responseFilters: { exclude: ['ip_address', 'school_id'] },
+      });
+
+      const result = await run(
+        { category: 'PUBLIC', path: '/api/v1/measurements' },
+        { data: [{ ...measurement(), ip_address: '1.2.3.4', school_id: 'x' }] },
+      );
+
+      expect(result.data).toEqual([redacted]);
+    });
+
+    it('removes them even when an include filter asks for them', async () => {
+      configProvider.getCategoryConfig.mockResolvedValue({
+        responseFilters: { include: ['id', 'device_name', 'device_context'] },
+      });
+
+      const result = await run(
+        { category: 'PUBLIC', path: '/api/v1/measurements' },
+        { data: measurement() },
+      );
+
+      expect(result.data).toEqual({
+        id: '1',
+        device_context: { connection_type: 'wifi' },
+      });
+    });
+
+    it('removes them when the request has no category (default category)', async () => {
+      configProvider.getDefaultCategory.mockResolvedValue('PUBLIC');
+      configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
+
+      const result = await run({ path: '/api/v1/measurements' }, { data: [measurement()] });
+
+      expect(result.data).toEqual([redacted]);
+    });
+
+    it.each(KEEP)('keeps them for %s', async (category) => {
+      configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
+
+      const result = await run(
+        { category, path: '/api/v1/measurements' },
+        { data: [measurement()] },
+      );
+
+      expect(result.data).toEqual([measurement()]);
+    });
+
+    it('does not change a response object that may be cached', async () => {
+      configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
+      const cached = { data: [measurement()] };
+
+      await run({ category: 'PUBLIC', path: '/api/v1/measurements' }, cached);
+
+      expect(cached).toEqual({ data: [measurement()] });
+    });
+
+    describe('in a school registration', () => {
+      const school = () => ({
+        id: '7',
+        giga_id_school: 'abc',
+        mac_address: 'app-generated-id',
+        device_hardware_id: '4C4C4544-0042-3510-8051-B4C04F4E4C32',
+        windows_username: 'lab-user',
+        installed_path: 'C:\\giga-meter',
+        wifi_connections: [{ ssid: 'School-WiFi', bssid: 'aa:bb:cc:dd:ee:ff' }],
+      });
+
+      it('removes them for PUBLIC and keeps mac_address', async () => {
+        configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
+
+        const result = await run(
+          { category: 'PUBLIC', path: '/api/v1/dailycheckapp_schools' },
+          { data: [school()] },
+        );
+
+        expect(result.data).toEqual([
+          { id: '7', giga_id_school: 'abc', mac_address: 'app-generated-id' },
+        ]);
+      });
+
+      it.each(KEEP)('keeps them for %s', async (category) => {
+        configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
+
+        const result = await run(
+          { category, path: '/api/v1/dailycheckapp_schools' },
+          { data: [school()] },
+        );
+
+        expect(result.data).toEqual([school()]);
+      });
+    });
+  });
 });

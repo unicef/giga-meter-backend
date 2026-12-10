@@ -110,4 +110,57 @@ describe('filterSwaggerDocByCategory', () => {
     expect(userSchema.properties).toHaveProperty('name');
     expect(userSchema.properties).not.toHaveProperty('password');
   });
+
+  describe('device identifiers', () => {
+    beforeEach(() => {
+      mockDocument.paths['/measurements'] = {
+        get: { responses: { '200': { description: 'Measurements', content: { 'application/json': { schema: { $ref: '#/components/schemas/Measurement' } } } } } },
+      };
+      mockDocument.components.schemas.Measurement = {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          device_name: { type: 'string' },
+          device_model: { type: 'string' },
+          device_context: { type: 'object' },
+          device_hardware_id: { type: 'string' },
+          windows_username: { type: 'string' },
+          installed_path: { type: 'string' },
+          wifi_connections: { type: 'array' },
+          mac_address: { type: 'string' },
+        },
+      };
+    });
+
+    const configFor = (name: string): CategoryConfigType => ({
+      name,
+      swagger: { visible: true },
+      allowedAPIs: [{ url: '/measurements', methods: ['GET'] }],
+      responseFilters: { exclude: [] },
+      allowedCountries: [],
+    }) as any;
+
+    const hidden = [
+      'device_name',
+      'device_hardware_id',
+      'windows_username',
+      'installed_path',
+      'wifi_connections',
+    ];
+
+    it('leaves the identifying fields out of the PUBLIC docs', () => {
+      const filtered = filterSwaggerDocByCategory(mockDocument, configFor('PUBLIC'));
+      const props = (filtered.components.schemas.Measurement as any).properties;
+      hidden.forEach((field) => expect(props).not.toHaveProperty(field));
+      expect(props).toHaveProperty('device_model');
+      expect(props).toHaveProperty('device_context');
+      expect(props).toHaveProperty('mac_address');
+    });
+
+    it.each(['GIGA_METER', 'GOV'])('keeps them in the %s docs', (category) => {
+      const filtered = filterSwaggerDocByCategory(mockDocument, configFor(category));
+      const props = (filtered.components.schemas.Measurement as any).properties;
+      hidden.forEach((field) => expect(props).toHaveProperty(field));
+    });
+  });
 });
