@@ -166,6 +166,8 @@ describe('CategoryResponseInterceptor', () => {
   });
 
   describe('device identifiers', () => {
+    // Only PUBLIC gets them removed; every other category keeps them.
+    const KEEP = ['GIGA_METER', 'ADMIN', 'GOV', 'GIGA_APPS', 'GIGA_METER_APP'];
     const measurement = () => ({
       id: '1',
       Download: 12.5,
@@ -223,7 +225,7 @@ describe('CategoryResponseInterceptor', () => {
       });
 
       const result = await run(
-        { category: 'GOV', path: '/api/v1/measurements' },
+        { category: 'PUBLIC', path: '/api/v1/measurements' },
         { data: measurement() },
       );
 
@@ -242,7 +244,7 @@ describe('CategoryResponseInterceptor', () => {
       expect(result.data).toEqual([redacted]);
     });
 
-    it.each(['GIGA_METER', 'ADMIN'])('keeps them for %s', async (category) => {
+    it.each(KEEP)('keeps them for %s', async (category) => {
       configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
 
       const result = await run(
@@ -273,23 +275,20 @@ describe('CategoryResponseInterceptor', () => {
         wifi_connections: [{ ssid: 'School-WiFi', bssid: 'aa:bb:cc:dd:ee:ff' }],
       });
 
-      it.each(['PUBLIC', 'GOV', 'GIGA_APPS', 'GIGA_METER_APP'])(
-        'removes them for %s and keeps mac_address',
-        async (category) => {
-          configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
+      it('removes them for PUBLIC and keeps mac_address', async () => {
+        configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
 
-          const result = await run(
-            { category, path: '/api/v1/dailycheckapp_schools' },
-            { data: [school()] },
-          );
+        const result = await run(
+          { category: 'PUBLIC', path: '/api/v1/dailycheckapp_schools' },
+          { data: [school()] },
+        );
 
-          expect(result.data).toEqual([
-            { id: '7', giga_id_school: 'abc', mac_address: 'app-generated-id' },
-          ]);
-        },
-      );
+        expect(result.data).toEqual([
+          { id: '7', giga_id_school: 'abc', mac_address: 'app-generated-id' },
+        ]);
+      });
 
-      it.each(['GIGA_METER', 'ADMIN'])('keeps them for %s', async (category) => {
+      it.each(KEEP)('keeps them for %s', async (category) => {
         configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
 
         const result = await run(

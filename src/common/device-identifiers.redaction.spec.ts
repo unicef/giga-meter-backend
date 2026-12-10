@@ -1,5 +1,6 @@
 import {
   canSeeDeviceIdentifiers,
+  CATEGORIES_WITHOUT_DEVICE_IDENTIFIERS,
   DEVICE_IDENTIFIER_EXCLUDE_RULES,
   redactDeviceIdentifiers,
 } from './device-identifiers.redaction';
@@ -25,21 +26,23 @@ const measurement = () => ({
 });
 
 describe('canSeeDeviceIdentifiers', () => {
-  it.each(['GIGA_METER', 'giga_meter', 'ADMIN', 'admin'])(
-    'allows the internal category %s',
-    (category) => {
-      expect(canSeeDeviceIdentifiers(category)).toBe(true);
-    },
-  );
+  it('hides them only from PUBLIC', () => {
+    expect(CATEGORIES_WITHOUT_DEVICE_IDENTIFIERS).toEqual(['PUBLIC']);
+  });
 
   it.each([
-    'PUBLIC',
-    'public',
+    'GIGA_METER',
+    'giga_meter',
+    'ADMIN',
     'GOV',
     'GIGA_APPS',
     'GIGA_METER_APP',
     'NEW_PARTNER',
-  ])('denies %s', (category) => {
+  ])('allows %s', (category) => {
+    expect(canSeeDeviceIdentifiers(category)).toBe(true);
+  });
+
+  it.each(['PUBLIC', 'public'])('denies %s', (category) => {
     expect(canSeeDeviceIdentifiers(category)).toBe(false);
   });
 
