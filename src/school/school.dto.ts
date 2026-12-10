@@ -63,7 +63,7 @@ export class SchoolDto {
   @ApiProperty({
     required: false,
     description:
-      'Motherboard (SMBIOS) UUID, or the PC serial number when there is none. Not returned to PUBLIC API keys',
+      'Motherboard (SMBIOS) UUID, or the PC serial number when there is none. Not returned to PUBLIC or PUBLIC_ALL API keys',
   })
   device_hardware_id?: string;
 
@@ -73,21 +73,21 @@ export class SchoolDto {
   @ApiProperty({
     required: false,
     description:
-      'Windows user name. Not returned to PUBLIC API keys',
+      'Windows user name. Not returned to PUBLIC or PUBLIC_ALL API keys',
   })
   windows_username?: string;
 
   @ApiProperty({
     required: false,
     description:
-      'Folder the app is installed in. Not returned to PUBLIC API keys',
+      'Folder the app is installed in. Not returned to PUBLIC or PUBLIC_ALL API keys',
   })
   installed_path?: string;
 
   @ApiProperty({
     required: false,
     description:
-      'Wi-Fi networks the device saw, with their BSSIDs. Not returned to PUBLIC API keys',
+      'Wi-Fi networks the device saw, with their BSSIDs. Not returned to PUBLIC or PUBLIC_ALL API keys',
   })
   wifi_connections?: any[];
 
