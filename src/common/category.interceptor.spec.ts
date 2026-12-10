@@ -261,5 +261,44 @@ describe('CategoryResponseInterceptor', () => {
 
       expect(cached).toEqual({ data: [measurement()] });
     });
+
+    describe('in a school registration', () => {
+      const school = () => ({
+        id: '7',
+        giga_id_school: 'abc',
+        mac_address: 'app-generated-id',
+        device_hardware_id: '4C4C4544-0042-3510-8051-B4C04F4E4C32',
+        windows_username: 'lab-user',
+        installed_path: 'C:\\giga-meter',
+        wifi_connections: [{ ssid: 'School-WiFi', bssid: 'aa:bb:cc:dd:ee:ff' }],
+      });
+
+      it.each(['PUBLIC', 'GOV', 'GIGA_APPS', 'GIGA_METER_APP'])(
+        'removes them for %s and keeps mac_address',
+        async (category) => {
+          configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
+
+          const result = await run(
+            { category, path: '/api/v1/dailycheckapp_schools' },
+            { data: [school()] },
+          );
+
+          expect(result.data).toEqual([
+            { id: '7', giga_id_school: 'abc', mac_address: 'app-generated-id' },
+          ]);
+        },
+      );
+
+      it.each(['GIGA_METER', 'ADMIN'])('keeps them for %s', async (category) => {
+        configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
+
+        const result = await run(
+          { category, path: '/api/v1/dailycheckapp_schools' },
+          { data: [school()] },
+        );
+
+        expect(result.data).toEqual([school()]);
+      });
+    });
   });
 });

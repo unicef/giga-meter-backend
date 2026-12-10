@@ -8,6 +8,11 @@ const measurement = () => ({
   id: '1',
   device_name: 'LAB-PC-07',
   device_model: 'OptiPlex 3080',
+  device_hardware_id: '4C4C4544-0042-3510-8051-B4C04F4E4C32',
+  windows_username: 'lab-user',
+  installed_path: 'C:\\Users\\lab-user\\AppData\\Local\\Programs\\giga-meter',
+  wifi_connections: [{ ssid: 'School-WiFi', bssid: 'aa:bb:cc:dd:ee:ff' }],
+  mac_address: 'app-generated-id',
   device_context: {
     connection_type: 'ethernet',
     default_gateway: '192.168.1.1',
@@ -46,10 +51,11 @@ describe('canSeeDeviceIdentifiers', () => {
 });
 
 describe('redactDeviceIdentifiers', () => {
-  it('removes device_name and the identifying device_context keys', () => {
+  it('removes the identifying fields and device_context keys', () => {
     expect(redactDeviceIdentifiers(measurement())).toEqual({
       id: '1',
       device_model: 'OptiPlex 3080',
+      mac_address: 'app-generated-id',
       device_context: { connection_type: 'ethernet', cpu_load_percent: 12 },
     });
   });
@@ -83,6 +89,24 @@ describe('redactDeviceIdentifiers', () => {
     expect(redactDeviceIdentifiers(list)).toBe(list);
   });
 
+  it('removes the fields from a registration, which has no device_context', () => {
+    expect(
+      redactDeviceIdentifiers({
+        id: '7',
+        giga_id_school: 'abc',
+        mac_address: 'app-generated-id',
+        device_hardware_id: 'HW-1',
+        windows_username: 'lab-user',
+        installed_path: 'C:\\giga',
+        wifi_connections: [],
+      }),
+    ).toEqual({
+      id: '7',
+      giga_id_school: 'abc',
+      mac_address: 'app-generated-id',
+    });
+  });
+
   it('keeps a null device_context as is', () => {
     expect(
       redactDeviceIdentifiers({
@@ -98,6 +122,10 @@ describe('DEVICE_IDENTIFIER_EXCLUDE_RULES', () => {
   it('lists every field as a response-filter path', () => {
     expect(DEVICE_IDENTIFIER_EXCLUDE_RULES).toEqual([
       'device_name',
+      'device_hardware_id',
+      'windows_username',
+      'installed_path',
+      'wifi_connections',
       'device_context.default_gateway',
       'device_context.dns_servers',
       'device_context.baseboard_serial',
