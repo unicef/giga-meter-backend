@@ -9,12 +9,9 @@ import { Category } from './category.config';
  * (computer name, firmware UUID, motherboard and disk serials, Windows
  * MachineGuid, Windows user name, install folder) or describes the school's
  * local network (router address, DNS servers, nearby Wi-Fi networks). None of
- * them is needed to read a measurement or a registration, so they are only
- * returned to internal callers. mac_address is not on the list: the app
- * generates it, and it changes with every install.
- *
- * The app's own key (GIGA_METER_APP) gets them removed too. The app sends
- * them but never reads them back.
+ * them is needed to read a measurement or a registration, so they are removed
+ * for the categories in CATEGORIES_WITHOUT_DEVICE_IDENTIFIERS. mac_address is
+ * not on the list: the app generates it, and it changes with every install.
  *
  * This list lives in code on purpose. Response filters can also come from the
  * category_config table, and a row there replaces the defaults in
@@ -49,18 +46,19 @@ export const DEVICE_IDENTIFIER_EXCLUDE_RULES: string[] = [
 ];
 
 /**
- * Categories that keep the fields. Every other category, including any added
- * later and the default one used when a request has no category, gets them
- * removed.
+ * Categories that get the fields removed. To hide them from another category,
+ * add it here. Every category not listed keeps them. A request with no
+ * category gets them removed too.
  */
-const CATEGORIES_ALLOWED_DEVICE_IDENTIFIERS: string[] = [
-  Category.GIGA_METER,
-  Category.ADMIN,
+export const CATEGORIES_WITHOUT_DEVICE_IDENTIFIERS: string[] = [
+  Category.PUBLIC,
 ];
 
 export function canSeeDeviceIdentifiers(category?: string | null): boolean {
   if (!category) return false;
-  return CATEGORIES_ALLOWED_DEVICE_IDENTIFIERS.includes(category.toUpperCase());
+  return !CATEGORIES_WITHOUT_DEVICE_IDENTIFIERS.includes(
+    category.toUpperCase(),
+  );
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

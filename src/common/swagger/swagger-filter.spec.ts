@@ -157,8 +157,8 @@ describe('filterSwaggerDocByCategory', () => {
       expect(props).toHaveProperty('mac_address');
     });
 
-    it('keeps them in the GIGA_METER docs', () => {
-      const filtered = filterSwaggerDocByCategory(mockDocument, configFor('GIGA_METER'));
+    it.each(['GIGA_METER', 'GOV'])('keeps them in the %s docs', (category) => {
+      const filtered = filterSwaggerDocByCategory(mockDocument, configFor(category));
       const props = (filtered.components.schemas.Measurement as any).properties;
       hidden.forEach((field) => expect(props).toHaveProperty(field));
     });
