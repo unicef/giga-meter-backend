@@ -722,28 +722,28 @@ export class MeasurementDto {
   @ApiProperty({
     required: false,
     description:
-      'Motherboard (SMBIOS) UUID, or the PC serial number when there is none. Only returned to GIGA_METER and ADMIN API keys',
+      'Motherboard (SMBIOS) UUID, or the PC serial number when there is none. Not returned to PUBLIC API keys',
   })
   device_hardware_id?: string;
 
   @ApiProperty({
     required: false,
     description:
-      'Windows user name. Only returned to GIGA_METER and ADMIN API keys',
+      'Windows user name. Not returned to PUBLIC API keys',
   })
   windows_username?: string;
 
   @ApiProperty({
     required: false,
     description:
-      'Folder the app is installed in. Only returned to GIGA_METER and ADMIN API keys',
+      'Folder the app is installed in. Not returned to PUBLIC API keys',
   })
   installed_path?: string;
 
   @ApiProperty({
     required: false,
     description:
-      'Wi-Fi networks the device saw, with their BSSIDs. Only returned to GIGA_METER and ADMIN API keys',
+      'Wi-Fi networks the device saw, with their BSSIDs. Not returned to PUBLIC API keys',
   })
   wifi_connections?: any[];
 
@@ -770,7 +770,7 @@ export class MeasurementDto {
   @ApiProperty({
     required: false,
     description:
-      'Device (computer) name. Only returned to GIGA_METER and ADMIN API keys',
+      'Device (computer) name. Not returned to PUBLIC API keys',
   })
   device_name?: string;
 
@@ -815,8 +815,8 @@ export class MeasurementDto {
       'device_uptime_seconds, device_start_time, plus the stable per-unit ' +
       'hardware identifiers baseboard_serial, disk_serial and machine_guid. ' +
       'Keys outside that list are dropped on write. default_gateway, ' +
-      'dns_servers, baseboard_serial, disk_serial and machine_guid are only ' +
-      'returned to GIGA_METER and ADMIN API keys',
+      'dns_servers, baseboard_serial, disk_serial and machine_guid are not ' +
+      'returned to PUBLIC API keys',
   })
   device_context?: Record<string, any>;
 
