@@ -255,6 +255,31 @@ describe('CategoryResponseInterceptor', () => {
       expect(result.data).toEqual([measurement()]);
     });
 
+    it.each([
+      { exclude: ['ip_address', 'device_context.cpu_load_percent'] },
+      { include: ['id', 'device_context.connection_type'] },
+    ])(
+      'does not change a cached response when %j filters run',
+      async (responseFilters) => {
+        configProvider.getCategoryConfig.mockResolvedValue({ responseFilters });
+        const item = () => ({
+          id: '1',
+          ip_address: '1.2.3.4',
+          device_context: { connection_type: 'wifi', cpu_load_percent: 12 },
+        });
+        const cached = { data: [item()] };
+
+        const result = await run(
+          { category: 'GIGA_METER', path: '/api/v1/measurements' },
+          cached,
+        );
+
+        expect(cached).toEqual({ data: [item()] });
+        expect(result).not.toBe(cached);
+        expect(result.data[0].device_context).toEqual({ connection_type: 'wifi' });
+      },
+    );
+
     it('does not change a response object that may be cached', async () => {
       configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
       const cached = { data: [measurement()] };

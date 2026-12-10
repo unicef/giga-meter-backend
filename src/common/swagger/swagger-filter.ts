@@ -7,6 +7,7 @@ import { CategoryConfigType } from '../category.config';
 import {
   canSeeDeviceIdentifiers,
   DEVICE_IDENTIFIER_EXCLUDE_RULES,
+  DEVICE_IDENTIFYING_FIELDS,
 } from '../device-identifiers.redaction';
 
 /**
@@ -223,6 +224,15 @@ export function filterSwaggerDocByCategory(
             endpointSpecificIncludes,
             filteredDocument.components.schemas
           );
+
+          // filterSchemaProperties ignores excludes when there is an include
+          // list, so remove the device identifiers again here: an include list
+          // must not document fields the API always removes.
+          if (!canSeeDeviceIdentifiers(categoryConfig.name)) {
+            for (const field of DEVICE_IDENTIFYING_FIELDS) {
+              delete schema.properties?.[field];
+            }
+          }
           
           // Add removed schema references to the list of schemas to be checked
           if (removedSchemaRefs.size > 0) {

@@ -157,6 +157,18 @@ describe('filterSwaggerDocByCategory', () => {
       expect(props).toHaveProperty('mac_address');
     });
 
+    it('leaves them out even when a PUBLIC include list names them', () => {
+      const config = {
+        ...configFor('PUBLIC'),
+        responseFilters: { include: ['id', 'device_name', 'device_hardware_id'] },
+      } as any;
+      const filtered = filterSwaggerDocByCategory(mockDocument, config);
+      const props = (filtered.components.schemas.Measurement as any).properties;
+      expect(props).toHaveProperty('id');
+      expect(props).not.toHaveProperty('device_name');
+      expect(props).not.toHaveProperty('device_hardware_id');
+    });
+
     it.each(['GIGA_METER', 'GOV'])('keeps them in the %s docs', (category) => {
       const filtered = filterSwaggerDocByCategory(mockDocument, configFor(category));
       const props = (filtered.components.schemas.Measurement as any).properties;

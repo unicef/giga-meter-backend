@@ -33,6 +33,9 @@ export class CategoryResponseInterceptor implements NestInterceptor {
           responseFilters?.include?.length ||
           responseFilters?.exclude?.length
         ) {
+          // Filter a copy: the response may be the object the cache holds,
+          // and other categories read the same cache entry.
+          response = { ...response };
           const data = response?.data;
           // If data is an array, filter each object
           if (Array.isArray(data)) {
@@ -165,6 +168,7 @@ export class CategoryResponseInterceptor implements NestInterceptor {
             return p;
           });
 
+          obj[topLevel] = { ...obj[topLevel] };
           this.applyIncludeFilters(obj[topLevel], nestedIncludes);
         }
       }
@@ -236,6 +240,7 @@ export class CategoryResponseInterceptor implements NestInterceptor {
             return p;
           });
 
+          obj[topLevel] = { ...obj[topLevel] };
           this.applyExcludeFilters(obj[topLevel], nestedExcludes);
         }
       }
