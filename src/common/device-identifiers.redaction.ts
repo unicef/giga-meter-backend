@@ -49,9 +49,14 @@ export const DEVICE_IDENTIFIER_EXCLUDE_RULES: string[] = [
  * Categories that get the fields removed. To hide them from another category,
  * add it here. Every category not listed keeps them. A request with no
  * category gets them removed too.
+ *
+ * PUBLIC_ALL is not in the Category enum: it only exists as a category_config
+ * row. It is the public category without the country limit, given to public
+ * keys that need data from every country.
  */
 export const CATEGORIES_WITHOUT_DEVICE_IDENTIFIERS: string[] = [
   Category.PUBLIC,
+  'PUBLIC_ALL',
 ];
 
 export function canSeeDeviceIdentifiers(category?: string | null): boolean {
