@@ -123,6 +123,11 @@ describe('filterSwaggerDocByCategory', () => {
           device_name: { type: 'string' },
           device_model: { type: 'string' },
           device_context: { type: 'object' },
+          device_hardware_id: { type: 'string' },
+          windows_username: { type: 'string' },
+          installed_path: { type: 'string' },
+          wifi_connections: { type: 'array' },
+          mac_address: { type: 'string' },
         },
       };
     });
@@ -135,18 +140,27 @@ describe('filterSwaggerDocByCategory', () => {
       allowedCountries: [],
     }) as any;
 
-    it('leaves device_name out of the PUBLIC docs', () => {
+    const hidden = [
+      'device_name',
+      'device_hardware_id',
+      'windows_username',
+      'installed_path',
+      'wifi_connections',
+    ];
+
+    it('leaves the identifying fields out of the PUBLIC docs', () => {
       const filtered = filterSwaggerDocByCategory(mockDocument, configFor('PUBLIC'));
       const props = (filtered.components.schemas.Measurement as any).properties;
-      expect(props).not.toHaveProperty('device_name');
+      hidden.forEach((field) => expect(props).not.toHaveProperty(field));
       expect(props).toHaveProperty('device_model');
       expect(props).toHaveProperty('device_context');
+      expect(props).toHaveProperty('mac_address');
     });
 
-    it('keeps device_name in the GIGA_METER docs', () => {
+    it('keeps them in the GIGA_METER docs', () => {
       const filtered = filterSwaggerDocByCategory(mockDocument, configFor('GIGA_METER'));
       const props = (filtered.components.schemas.Measurement as any).properties;
-      expect(props).toHaveProperty('device_name');
+      hidden.forEach((field) => expect(props).toHaveProperty(field));
     });
   });
 });

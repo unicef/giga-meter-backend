@@ -452,16 +452,32 @@ export class MeasurementDto {
     description: 'Flag if distance > X & accuracy > Y'
   })
   detected_location_is_flagged?: boolean;
-  @ApiProperty({ required: false })
+  @ApiProperty({
+    required: false,
+    description:
+      'Motherboard (SMBIOS) UUID, or the PC serial number when there is none. Only returned to GIGA_METER and ADMIN API keys',
+  })
   device_hardware_id?: string;
 
-  @ApiProperty({ required: false })
+  @ApiProperty({
+    required: false,
+    description:
+      'Windows user name. Only returned to GIGA_METER and ADMIN API keys',
+  })
   windows_username?: string;
 
-  @ApiProperty({ required: false })
+  @ApiProperty({
+    required: false,
+    description:
+      'Folder the app is installed in. Only returned to GIGA_METER and ADMIN API keys',
+  })
   installed_path?: string;
 
-  @ApiProperty({ required: false })
+  @ApiProperty({
+    required: false,
+    description:
+      'Wi-Fi networks the device saw, with their BSSIDs. Only returned to GIGA_METER and ADMIN API keys',
+  })
   wifi_connections?: any[];
 
   @ApiProperty({

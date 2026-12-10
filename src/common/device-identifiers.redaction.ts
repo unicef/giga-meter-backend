@@ -1,13 +1,20 @@
 import { Category } from './category.config';
 
 /**
- * Device-identifying fields a measurement carries, and who may read them back.
+ * Device-identifying fields that measurements and registrations carry, and who
+ * may read them back.
  *
  * The Windows app uploads these to tell physical machines apart and to explain
- * network results. Each one either identifies a single machine (computer name,
- * motherboard and disk serials, Windows MachineGuid) or describes the school's
- * local network (router address, DNS servers). None of them is needed to read a
- * measurement, so they are only returned to internal callers.
+ * network results. Each one identifies a single machine or the person using it
+ * (computer name, firmware UUID, motherboard and disk serials, Windows
+ * MachineGuid, Windows user name, install folder) or describes the school's
+ * local network (router address, DNS servers, nearby Wi-Fi networks). None of
+ * them is needed to read a measurement or a registration, so they are only
+ * returned to internal callers. mac_address is not on the list: the app
+ * generates it, and it changes with every install.
+ *
+ * The app's own key (GIGA_METER_APP) gets them removed too. The app sends
+ * them but never reads them back.
  *
  * This list lives in code on purpose. Response filters can also come from the
  * category_config table, and a row there replaces the defaults in
@@ -16,7 +23,15 @@ import { Category } from './category.config';
  */
 
 /** Top-level response fields that identify a device. */
-export const DEVICE_IDENTIFYING_FIELDS = ['device_name'] as const;
+export const DEVICE_IDENTIFYING_FIELDS = [
+  'device_name',
+  // Firmware (SMBIOS) UUID, or the PC serial number when there is none.
+  'device_hardware_id',
+  'windows_username',
+  'installed_path',
+  // Includes each network's BSSID, which can locate the device.
+  'wifi_connections',
+] as const;
 
 /** Keys inside `device_context` that identify a device or its local network. */
 export const DEVICE_CONTEXT_IDENTIFYING_KEYS = [
