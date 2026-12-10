@@ -26,8 +26,11 @@ const measurement = () => ({
 });
 
 describe('canSeeDeviceIdentifiers', () => {
-  it('hides them only from PUBLIC', () => {
-    expect(CATEGORIES_WITHOUT_DEVICE_IDENTIFIERS).toEqual(['PUBLIC']);
+  it('hides them only from PUBLIC and PUBLIC_ALL', () => {
+    expect(CATEGORIES_WITHOUT_DEVICE_IDENTIFIERS).toEqual([
+      'PUBLIC',
+      'PUBLIC_ALL',
+    ]);
   });
 
   it.each([
@@ -42,9 +45,12 @@ describe('canSeeDeviceIdentifiers', () => {
     expect(canSeeDeviceIdentifiers(category)).toBe(true);
   });
 
-  it.each(['PUBLIC', 'public'])('denies %s', (category) => {
-    expect(canSeeDeviceIdentifiers(category)).toBe(false);
-  });
+  it.each(['PUBLIC', 'public', 'PUBLIC_ALL', 'public_all'])(
+    'denies %s',
+    (category) => {
+      expect(canSeeDeviceIdentifiers(category)).toBe(false);
+    },
+  );
 
   it('denies a request with no category', () => {
     expect(canSeeDeviceIdentifiers(undefined)).toBe(false);

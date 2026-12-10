@@ -148,8 +148,8 @@ describe('filterSwaggerDocByCategory', () => {
       'wifi_connections',
     ];
 
-    it('leaves the identifying fields out of the PUBLIC docs', () => {
-      const filtered = filterSwaggerDocByCategory(mockDocument, configFor('PUBLIC'));
+    it.each(['PUBLIC', 'PUBLIC_ALL'])('leaves the identifying fields out of the %s docs', (category) => {
+      const filtered = filterSwaggerDocByCategory(mockDocument, configFor(category));
       const props = (filtered.components.schemas.Measurement as any).properties;
       hidden.forEach((field) => expect(props).not.toHaveProperty(field));
       expect(props).toHaveProperty('device_model');

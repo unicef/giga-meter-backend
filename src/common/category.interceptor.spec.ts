@@ -275,11 +275,11 @@ describe('CategoryResponseInterceptor', () => {
         wifi_connections: [{ ssid: 'School-WiFi', bssid: 'aa:bb:cc:dd:ee:ff' }],
       });
 
-      it('removes them for PUBLIC and keeps mac_address', async () => {
+      it.each(['PUBLIC', 'PUBLIC_ALL'])('removes them for %s and keeps mac_address', async (category) => {
         configProvider.getCategoryConfig.mockResolvedValue({ responseFilters: {} });
 
         const result = await run(
-          { category: 'PUBLIC', path: '/api/v1/dailycheckapp_schools' },
+          { category, path: '/api/v1/dailycheckapp_schools' },
           { data: [school()] },
         );
 
