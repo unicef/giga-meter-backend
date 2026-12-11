@@ -4,6 +4,11 @@ import { buildEndpointSchemaMap, findAllSchemaDependencies } from './schema-mapp
 import { filterSchemaProperties } from './schema-filter';
 import { CategoryConfig } from '@prisma/client';
 import { CategoryConfigType } from '../category.config';
+import {
+  canSeeDeviceIdentifiers,
+  DEVICE_IDENTIFIER_EXCLUDE_RULES,
+  DEVICE_IDENTIFYING_FIELDS,
+} from '../device-identifiers.redaction';
 
 /**
  * Filters the Swagger documentation based on the specified category config
@@ -163,7 +168,14 @@ export function filterSwaggerDocByCategory(
     );
     
     // Get exclude and include lists from response filters
-    const globalExcludes = categoryConfig.responseFilters?.exclude || [] as string[];
+    // Device identifiers are removed from responses in code, whatever the
+    // category's filters say, so the docs leave them out too.
+    const globalExcludes = [
+      ...(categoryConfig.responseFilters?.exclude || []),
+      ...(canSeeDeviceIdentifiers(categoryConfig.name)
+        ? []
+        : DEVICE_IDENTIFIER_EXCLUDE_RULES),
+    ];
     const globalIncludes = categoryConfig.responseFilters?.include || [] as string[];
     
     // Filter out schemas that aren't used by allowed endpoints
@@ -212,6 +224,15 @@ export function filterSwaggerDocByCategory(
             endpointSpecificIncludes,
             filteredDocument.components.schemas
           );
+
+          // filterSchemaProperties ignores excludes when there is an include
+          // list, so remove the device identifiers again here: an include list
+          // must not document fields the API always removes.
+          if (!canSeeDeviceIdentifiers(categoryConfig.name)) {
+            for (const field of DEVICE_IDENTIFYING_FIELDS) {
+              delete schema.properties?.[field];
+            }
+          }
           
           // Add removed schema references to the list of schemas to be checked
           if (removedSchemaRefs.size > 0) {
