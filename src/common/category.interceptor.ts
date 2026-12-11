@@ -30,8 +30,8 @@ export class CategoryResponseInterceptor implements NestInterceptor {
         const responseFilters = await this.getResponseFilters(category, path);
 
         if (
-          responseFilters?.include?.length ||
-          responseFilters?.exclude?.length
+          this.isFilterableResponse(response) &&
+          (responseFilters?.include?.length || responseFilters?.exclude?.length)
         ) {
           // Filter a copy: the response may be the object the cache holds,
           // and other categories read the same cache entry.
@@ -56,6 +56,20 @@ export class CategoryResponseInterceptor implements NestInterceptor {
 
         return this.redactDeviceIdentifiersFor(response, category);
       }),
+    );
+  }
+
+  /**
+   * Only plain objects are filtered. Spreading a string (the Prometheus text
+   * from /metrics), an array or a Buffer turns it into an object keyed by
+   * index, so those pass through untouched.
+   */
+  private isFilterableResponse(response: any): boolean {
+    return (
+      typeof response === 'object' &&
+      response !== null &&
+      !Array.isArray(response) &&
+      !Buffer.isBuffer(response)
     );
   }
 
