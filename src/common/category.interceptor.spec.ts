@@ -289,6 +289,29 @@ describe('CategoryResponseInterceptor', () => {
       expect(cached).toEqual({ data: [measurement()] });
     });
 
+    it.each([
+      [
+        'Prometheus text',
+        '# HELP up 1 if the target is up\n# TYPE up gauge\nup 1\n',
+      ],
+      ['an array', [{ id: '1', ip_address: '1.2.3.4' }]],
+      ['a Buffer', Buffer.from('up 1\n')],
+    ])(
+      'returns %s untouched when filters are configured',
+      async (_label, body) => {
+        configProvider.getCategoryConfig.mockResolvedValue({
+          responseFilters: { exclude: ['ip_address'] },
+        });
+
+        const result = await run(
+          { category: 'PUBLIC', path: '/metrics' },
+          body,
+        );
+
+        expect(result).toBe(body);
+      },
+    );
+
     describe('in a school registration', () => {
       const school = () => ({
         id: '7',
