@@ -1,6 +1,12 @@
 import { HttpService } from '@nestjs/axios';
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { firstValueFrom } from 'rxjs';
+import { PrismaService } from '../prisma/prisma.service';
 import {
   WHITELIST_REPORT_TOKEN_HEADER,
   WhitelistReport,
@@ -11,6 +17,7 @@ import {
   WhitelistedCountry,
   WhitelistReportService,
 } from '../whitelist-report/whitelist-report.service';
+import { APP_COUNTRIES, AppCountry, appCountry } from './app-countries';
 
 /** Settings that connect this portal to the staging backend. Both optional. */
 export const STAGING_URL_ENV = 'ADMIN_PORTAL_STAGING_URL';
@@ -32,9 +39,20 @@ export interface StagingWhitelistDto {
 }
 
 export interface AdminWhitelistDto {
+  /** Every country people can pick in the app, whitelisted or not. */
+  appCountries: readonly AppCountry[];
   production: { countries: WhitelistedCountry[] };
   staging: StagingWhitelistDto;
 }
+
+export interface WhitelistResultDto {
+  /** False when the country was already whitelisted, so nothing changed. */
+  added: boolean;
+  country: WhitelistedCountry;
+}
+
+/** Keeps two admins pressing Whitelist at once from adding a country twice. */
+const WHITELIST_LOCK_KEY = 70_514_021;
 
 /**
  * The Countries page: where the app is whitelisted on this server
@@ -53,6 +71,7 @@ export class AdminWhitelistService {
   constructor(
     private readonly http: HttpService,
     private readonly report: WhitelistReportService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async overview(
@@ -62,7 +81,73 @@ export class AdminWhitelistService {
       this.report.countries(),
       this.staging(env),
     ]);
-    return { production: { countries }, staging };
+    return { appCountries: APP_COUNTRIES, production: { countries }, staging };
+  }
+
+  /**
+   * Whitelists a country on this server (production) so people there can use
+   * the app. Only ever adds: there is no way to remove a country from here.
+   * Whitelisting a country that is already whitelisted changes nothing.
+   */
+  async whitelist(
+    code: string,
+    actorEmail: string,
+  ): Promise<WhitelistResultDto> {
+    const country = appCountry(code);
+    if (!country) {
+      throw new BadRequestException(
+        'That is not a country people can pick in the app.',
+      );
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${WHITELIST_LOCK_KEY})`;
+
+      const existing = await tx.dailycheckapp_country.findFirst({
+        where: { code: { equals: country.code, mode: 'insensitive' } },
+        select: { id: true },
+      });
+      if (existing) return { added: false };
+
+      // The whitelist row points at Meter's own country row, as the app expects.
+      const meterCountry = await tx.country.findFirst({
+        where: { code: { equals: country.code, mode: 'insensitive' } },
+        select: { id: true, iso3_format: true },
+      });
+      if (!meterCountry) {
+        throw new ConflictException(
+          `${country.name} is not set up in Giga Meter's country list yet, so it can't be whitelisted here. Ask the Giga Meter developers to add it.`,
+        );
+      }
+
+      await tx.dailycheckapp_country.create({
+        data: {
+          code: country.code,
+          name: country.name,
+          created: new Date().toISOString().slice(0, 10),
+          country_id: meterCountry.id.toString(),
+          code_iso3: meterCountry.iso3_format?.trim() || country.iso3,
+        },
+      });
+      return { added: true };
+    });
+
+    if (result.added) {
+      this.logger.log(
+        `${actorEmail} whitelisted ${country.code} (${country.name}) on this server`,
+      );
+    }
+    const whitelisted = (await this.report.countries()).find(
+      (entry) => entry.code === country.code,
+    );
+    return {
+      added: result.added,
+      country: whitelisted ?? {
+        code: country.code,
+        name: country.name,
+        whitelistedOn: null,
+      },
+    };
   }
 
   private async staging(env: NodeJS.ProcessEnv): Promise<StagingWhitelistDto> {

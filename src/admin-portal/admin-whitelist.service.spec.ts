@@ -1,4 +1,6 @@
 import { of, throwError } from 'rxjs';
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { APP_COUNTRIES } from './app-countries';
 import { AdminWhitelistService } from './admin-whitelist.service';
 
 describe('AdminWhitelistService', () => {
@@ -22,12 +24,13 @@ describe('AdminWhitelistService', () => {
 
   beforeEach(() => {
     http.get.mockReset();
-    service = new AdminWhitelistService(http as any, report as any);
+    service = new AdminWhitelistService(http as any, report as any, {} as any);
   });
   afterEach(() => jest.useRealTimers());
 
   it('shows production and says staging is not connected when unset', async () => {
     await expect(service.overview({})).resolves.toEqual({
+      appCountries: APP_COUNTRIES,
       production: { countries: production },
       staging: unavailable('Staging is not connected to this portal yet.'),
     });
@@ -178,9 +181,106 @@ describe('AdminWhitelistService', () => {
     async (_, answer) => {
       http.get.mockReturnValue(answer);
       await expect(service.overview(connected)).resolves.toEqual({
+        appCountries: APP_COUNTRIES,
         production: { countries: production },
         staging: unavailable('Could not reach staging. Try again in a minute.'),
       });
     },
   );
+
+  describe('whitelist', () => {
+    const tx = {
+      $executeRaw: jest.fn(),
+      dailycheckapp_country: { findFirst: jest.fn(), create: jest.fn() },
+      country: { findFirst: jest.fn() },
+    };
+    const prisma = {
+      $transaction: jest.fn((work: (t: typeof tx) => unknown) => work(tx)),
+    };
+    let writer: AdminWhitelistService;
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      tx.dailycheckapp_country.findFirst.mockResolvedValue(null);
+      tx.country.findFirst.mockResolvedValue({ id: 25n, iso3_format: 'FJI' });
+      report.countries.mockResolvedValue([
+        ...production,
+        { code: 'FJ', name: 'Fiji', whitelistedOn: '2026-12-15' },
+      ]);
+      writer = new AdminWhitelistService(
+        http as any,
+        report as any,
+        prisma as any,
+      );
+    });
+    afterAll(() => report.countries.mockResolvedValue(production));
+
+    it('adds an app country, linked to the Meter country row, under a lock', async () => {
+      await expect(
+        writer.whitelist(' fj ', 'boss@example.org'),
+      ).resolves.toEqual({
+        added: true,
+        country: { code: 'FJ', name: 'Fiji', whitelistedOn: '2026-12-15' },
+      });
+      expect(tx.$executeRaw).toHaveBeenCalled();
+      expect(tx.dailycheckapp_country.create).toHaveBeenCalledWith({
+        data: {
+          code: 'FJ',
+          name: 'Fiji',
+          created: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+          country_id: '25',
+          code_iso3: 'FJI',
+        },
+      });
+    });
+
+    it('uses the app list ISO3 code when the Meter row has none', async () => {
+      tx.country.findFirst.mockResolvedValue({ id: 25n, iso3_format: null });
+      await writer.whitelist('FJ', 'boss@example.org');
+      expect(
+        tx.dailycheckapp_country.create.mock.calls[0][0].data.code_iso3,
+      ).toBe('FJI');
+    });
+
+    it('changes nothing when the country is already whitelisted', async () => {
+      tx.dailycheckapp_country.findFirst.mockResolvedValue({ id: 1n });
+      const result = await writer.whitelist('KE', 'boss@example.org');
+      expect(result).toEqual({ added: false, country: production[0] });
+      expect(tx.dailycheckapp_country.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a code that is not in the app', async () => {
+      await expect(
+        writer.whitelist('ZZ', 'boss@example.org'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('refuses a country with no Meter country row', async () => {
+      tx.country.findFirst.mockResolvedValue(null);
+      await expect(
+        writer.whitelist('FJ', 'boss@example.org'),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(tx.dailycheckapp_country.create).not.toHaveBeenCalled();
+    });
+
+    it('has no way to remove a country', () => {
+      const methods = Object.getOwnPropertyNames(
+        AdminWhitelistService.prototype,
+      );
+      expect(
+        methods.filter((name) => /remove|delete|unwhitelist/i.test(name)),
+      ).toEqual([]);
+    });
+  });
+
+  it('lists all 248 app countries, each once', () => {
+    expect(APP_COUNTRIES).toHaveLength(248);
+    expect(new Set(APP_COUNTRIES.map((c) => c.code)).size).toBe(248);
+    expect(
+      APP_COUNTRIES.every(
+        (c) => /^[A-Z]{2}$/.test(c.code) && /^[A-Z]{3}$/.test(c.iso3),
+      ),
+    ).toBe(true);
+  });
 });

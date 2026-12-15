@@ -18,6 +18,7 @@ export const ADMIN_PERMISSIONS = {
   CAN_VIEW_USER: 'can_view_user',
   CAN_UPDATE_USER: 'can_update_user',
   CAN_UPDATE_USER_ROLE: 'can_update_user_role',
+  CAN_WHITELIST_COUNTRY: 'can_whitelist_country',
 } as const;
 
 export type AdminPermission =
