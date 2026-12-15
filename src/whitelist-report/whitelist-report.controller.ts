@@ -17,6 +17,17 @@ import {
 export const WHITELIST_REPORT_TOKEN_ENV = 'WHITELIST_REPORT_TOKEN';
 export const WHITELIST_REPORT_TOKEN_HEADER = 'x-whitelist-report-token';
 const MIN_TOKEN_LENGTH = 32;
+const PATH = 'api/v1/whitelist-report';
+
+/**
+ * The answer while the report is switched off: the same as for a path that
+ * does not exist, and kept out of Sentry (see common.filter.ts).
+ */
+export class WhitelistReportOffException extends NotFoundException {
+  constructor() {
+    super(`Cannot GET /${PATH}`);
+  }
+}
 
 export interface WhitelistReport {
   countries: WhitelistedCountry[];
@@ -31,7 +42,7 @@ export interface WhitelistReport {
  */
 @Public()
 @ApiExcludeController()
-@Controller('api/v1/whitelist-report')
+@Controller(PATH)
 export class WhitelistReportController {
   constructor(private readonly report: WhitelistReportService) {}
 
@@ -41,7 +52,7 @@ export class WhitelistReportController {
   ): Promise<WhitelistReport> {
     const expected = process.env[WHITELIST_REPORT_TOKEN_ENV]?.trim();
     if (!expected || expected.length < MIN_TOKEN_LENGTH) {
-      throw new NotFoundException();
+      throw new WhitelistReportOffException();
     }
     if (!token || !sameSecret(token.trim(), expected)) {
       throw new UnauthorizedException('Wrong or missing token.');
