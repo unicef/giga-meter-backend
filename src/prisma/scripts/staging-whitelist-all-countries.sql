@@ -6,7 +6,9 @@
 --
 -- What it does, all inside one transaction:
 --   1. Adds a `country` row for each picker country that has none. The id is
---      the Giga Maps country id, as in country-insert-script.sql.
+--      the Giga Maps country id, as in country-insert-script.sql. iso3_format
+--      is left empty on purpose: Giga Maps' nightly School Master sync imports
+--      every school of any country row that has it, which we do not want here.
 --   2. Adds a `dailycheckapp_country` row (the whitelist) for each picker
 --      country that is not whitelisted yet.
 --   3. Adds 5 test schools (<Country>TestSchool1..5) to each picker country
@@ -17,13 +19,26 @@
 -- Safe to run more than once: every step skips rows that already exist.
 -- Existing rows are never changed or deleted.
 --
--- It ends with ROLLBACK so a first run only shows what would change.
--- Replace ROLLBACK with COMMIT at the bottom to apply it.
+-- It stops straight away unless the database name contains "stg" (and not
+-- "prd" or "prod").
+--
+-- It ends with ROLLBACK so a first run only shows what would change (only the
+-- country id counter moves even then, which is harmless). Replace ROLLBACK with
+-- COMMIT at the bottom to apply it. The last query lists any picker country
+-- that still lacks a country row or 5 live test IDs.
 --
 -- Country list: the app's picker (248 countries). Ids, names and ISO3 codes:
 -- Giga Maps `locations_country`.
 
 BEGIN;
+
+DO $$
+BEGIN
+  IF current_database() NOT LIKE '%stg%' OR current_database() ~* '(prd|prod)' THEN
+    RAISE EXCEPTION 'Staging only. This is database "%".', current_database();
+  END IF;
+END
+$$;
 
 CREATE TEMP TABLE picker_country (
   code       text PRIMARY KEY,
@@ -291,8 +306,8 @@ SELECT
   (SELECT count(*) FROM picker_country p WHERE EXISTS (SELECT 1 FROM dailycheckapp_country d WHERE d.code = p.code)) AS whitelisted;
 
 -- 1. Country rows
-INSERT INTO country (id, name, code, iso3_format)
-SELECT p.maps_id, p.name, p.code, p.iso3
+INSERT INTO country (id, name, code)
+SELECT p.maps_id, p.name, p.code
 FROM picker_country p
 WHERE NOT EXISTS (SELECT 1 FROM country c WHERE c.code = p.code)
   AND NOT EXISTS (SELECT 1 FROM country c WHERE c.id = p.maps_id);
@@ -331,7 +346,8 @@ WHERE (
   ) < 5
   AND NOT EXISTS (
     SELECT 1 FROM school s
-    WHERE s.country_code = p.code AND s.external_id = p.id_prefix || 'TestSchool' || n
+    WHERE s.country_code = p.code
+      AND lower(s.external_id) = lower(p.id_prefix || 'TestSchool' || n)
   );
 
 -- What exists after the change
@@ -342,5 +358,18 @@ SELECT
      SELECT count(*) FROM school s
      WHERE s.country_code = p.code AND s.deleted IS NULL
        AND s.external_id ILIKE '%test%' AND s.external_id NOT ILIKE '%loadtest%') >= 5) AS with_5_test_ids;
+
+-- Picker countries still missing something (should be none)
+SELECT p.code, p.label,
+  NOT EXISTS (SELECT 1 FROM country c WHERE c.code = p.code) AS no_country_row,
+  (SELECT count(*) FROM school s
+   WHERE s.country_code = p.code AND s.deleted IS NULL
+     AND s.external_id ILIKE '%test%' AND s.external_id NOT ILIKE '%loadtest%') AS live_test_ids
+FROM picker_country p
+WHERE NOT EXISTS (SELECT 1 FROM country c WHERE c.code = p.code)
+   OR (SELECT count(*) FROM school s
+       WHERE s.country_code = p.code AND s.deleted IS NULL
+         AND s.external_id ILIKE '%test%' AND s.external_id NOT ILIKE '%loadtest%') < 5
+ORDER BY p.code;
 
 ROLLBACK;  -- change to COMMIT to apply
