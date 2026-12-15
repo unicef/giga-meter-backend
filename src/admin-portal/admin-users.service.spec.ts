@@ -18,6 +18,7 @@ describe('AdminUsersService rules', () => {
       create: jest.fn(),
     },
     $transaction: jest.fn(),
+    $executeRaw: jest.fn(),
   };
   const service = new AdminUsersService(prisma as any);
 
@@ -39,7 +40,32 @@ describe('AdminUsersService rules', () => {
     roleAssignments: [{ role: { name: role, rolePermissions: [] } }],
   });
 
-  beforeEach(() => jest.resetAllMocks());
+  beforeEach(() => {
+    jest.resetAllMocks();
+    // The service hands the same client into its transaction callback.
+    prisma.$transaction.mockImplementation((work) => work(prisma));
+  });
+
+  it.each([0, -1, 2_147_483_648, 1.5])('refuses the user id %p', async (id) => {
+    await expect(
+      service.update(id, { is_active: false }, admin),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('takes the access lock before reading anything', async () => {
+    const order: string[] = [];
+    prisma.$executeRaw.mockImplementation(async () => order.push('lock'));
+    prisma.users.findUnique.mockImplementation(async () => {
+      order.push('read');
+      return row(3, 'Read Only');
+    });
+    await service.update(3, { is_active: false }, admin);
+    expect(order[0]).toBe('lock');
+    expect(prisma.$executeRaw.mock.calls[0][0].join('')).toContain(
+      'pg_advisory_xact_lock',
+    );
+  });
 
   it('refuses an empty change', async () => {
     await expect(service.update(2, {}, admin)).rejects.toThrow(

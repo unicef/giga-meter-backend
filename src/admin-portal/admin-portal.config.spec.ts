@@ -15,10 +15,14 @@ describe('AdminPortalConfig', () => {
     expect(settings.slackTeamId).toBe('T-GIGA');
   });
 
-  it('treats a missing admin list as empty', () => {
+  it('switches the portal off without an admin email', () => {
     const env = { ...TEST_ENV };
     delete env.ADMIN_PORTAL_ADMIN_EMAILS;
-    expect(config.get(env).adminEmails).toEqual([]);
+    expect(config.problems(env)).toEqual(['ADMIN_PORTAL_ADMIN_EMAILS']);
+    expect(() => config.get(env)).toThrow(ServiceUnavailableException);
+    expect(
+      config.problems({ ...TEST_ENV, ADMIN_PORTAL_ADMIN_EMAILS: ' , ' })[0],
+    ).toContain('ADMIN_PORTAL_ADMIN_EMAILS');
   });
 
   it('switches the portal off when a setting is missing', () => {
@@ -34,6 +38,6 @@ describe('AdminPortalConfig', () => {
   });
 
   it('is off with no settings at all', () => {
-    expect(config.problems({})).toHaveLength(6);
+    expect(config.problems({})).toHaveLength(7);
   });
 });

@@ -39,3 +39,6 @@ export const SLACK_TOKEN_URL = 'https://slack.com/api/openid.connect.token';
 export const SLACK_USERINFO_URL =
   'https://slack.com/api/openid.connect.userInfo';
 export const SLACK_TEAM_ID_CLAIM = 'https://slack.com/team_id';
+
+/** How long the one-time code that hands a sign-in to the portal stays valid. */
+export const ADMIN_SIGN_IN_CODE_TTL_SECONDS = 60;

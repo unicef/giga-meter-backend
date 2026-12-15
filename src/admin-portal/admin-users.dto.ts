@@ -7,8 +7,11 @@ import {
   IsOptional,
   IsString,
   Max,
+  Matches,
   MaxLength,
   Min,
+  MinLength,
+  ValidateIf,
 } from 'class-validator';
 import { ADMIN_ROLES, AdminRoleName } from './admin-portal.constants';
 
@@ -35,18 +38,41 @@ export class ListAdminUsersQueryDto {
   search?: string;
 }
 
+/** Leave a field out to keep it; null is not a value and is refused. */
+const unlessLeftOut = ValidateIf((_, value) => value !== undefined);
+
 export class UpdateAdminUserDto {
   @ApiPropertyOptional({
     description: 'Switch the person on (true) or off (false)',
   })
-  @IsOptional()
+  @unlessLeftOut
   @IsBoolean()
   is_active?: boolean;
 
   @ApiPropertyOptional({ enum: Object.values(ADMIN_ROLES) })
-  @IsOptional()
+  @unlessLeftOut
   @IsIn(Object.values(ADMIN_ROLES))
   role?: AdminRoleName;
+}
+
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
+
+export class ExchangeSignInCodeDto {
+  @IsString()
+  @MaxLength(100)
+  @Matches(BASE64URL)
+  code: string;
+
+  /** The random value the portal made before it went to Slack. */
+  @IsString()
+  @MinLength(43)
+  @MaxLength(128)
+  @Matches(BASE64URL)
+  verifier: string;
+}
+
+export class AdminSessionDto {
+  token: string;
 }
 
 export class AdminRoleDto {

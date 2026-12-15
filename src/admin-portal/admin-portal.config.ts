@@ -22,6 +22,7 @@ const REQUIRED = {
   slackRedirectUri: 'ADMIN_PORTAL_SLACK_REDIRECT_URI',
   webUrl: 'ADMIN_PORTAL_WEB_URL',
   sessionSecret: 'ADMIN_PORTAL_SESSION_SECRET',
+  adminEmails: 'ADMIN_PORTAL_ADMIN_EMAILS',
 } as const;
 
 const MIN_SECRET_LENGTH = 32;
@@ -44,6 +45,11 @@ export class AdminPortalConfig {
         `${REQUIRED.sessionSecret} (at least ${MIN_SECRET_LENGTH} characters)`,
       );
     }
+    // Everyone else starts as a viewer, so without a listed admin nobody could
+    // ever be promoted.
+    if (env[REQUIRED.adminEmails]?.trim() && parseEmails(env).length === 0) {
+      missing.push(`${REQUIRED.adminEmails} (at least one email)`);
+    }
     return missing;
   }
 
@@ -61,10 +67,14 @@ export class AdminPortalConfig {
       slackRedirectUri: env[REQUIRED.slackRedirectUri].trim(),
       webUrl: env[REQUIRED.webUrl].trim().replace(/\/+$/, ''),
       sessionSecret: env[REQUIRED.sessionSecret].trim(),
-      adminEmails: (env.ADMIN_PORTAL_ADMIN_EMAILS ?? '')
-        .split(',')
-        .map((email) => email.trim().toLowerCase())
-        .filter(Boolean),
+      adminEmails: parseEmails(env),
     };
   }
+}
+
+function parseEmails(env: NodeJS.ProcessEnv): string[] {
+  return (env[REQUIRED.adminEmails] ?? '')
+    .split(',')
+    .map((email) => email.trim().toLowerCase())
+    .filter((email) => email.includes('@'));
 }

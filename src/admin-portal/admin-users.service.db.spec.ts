@@ -159,6 +159,104 @@ describeWithDb('AdminUsersService with a database', () => {
     ).rejects.toThrow(BadRequestException);
   });
 
+  /**
+   * A service whose database calls `model.method` wait inside the transaction
+   * until a second call arrives (or 300 ms pass). Without the access lock two
+   * requests then read at the same moment, which is the race under test.
+   */
+  const serviceThatOverlaps = (model: string, method: string) => {
+    let waiting: Array<() => void> = [];
+    const meet = () =>
+      new Promise<void>((resolve) => {
+        waiting.push(resolve);
+        if (waiting.length >= 2) {
+          waiting.forEach((go) => go());
+          waiting = [];
+        } else {
+          setTimeout(resolve, 300);
+        }
+      });
+    const wrapped = new Proxy(prisma, {
+      get: (target, key) =>
+        key !== '$transaction'
+          ? (target as any)[key]
+          : (work: (tx: any) => Promise<unknown>) =>
+              target.$transaction(
+                (tx) =>
+                  work(
+                    new Proxy(tx, {
+                      get: (txTarget, txKey) =>
+                        txKey !== model
+                          ? (txTarget as any)[txKey]
+                          : new Proxy((txTarget as any)[model], {
+                              get: (delegate, name) =>
+                                name !== method
+                                  ? delegate[name]
+                                  : async (...args: unknown[]) => {
+                                      await meet();
+                                      return delegate[name](...args);
+                                    },
+                            }),
+                    }),
+                  ),
+                { timeout: 10_000 },
+              ),
+    });
+    return new AdminUsersService(wrapped as any);
+  };
+
+  it('lets only one of two Admins remove the other when both act at once', async () => {
+    const boss = await service.signIn(slack('boss@example.org'), admins);
+    const other = await service.signIn(slack('other@example.org'), admins);
+    await service.update(other.id, { role: 'Admin' }, boss);
+    const bossAccount = await service.account(boss.id);
+    const otherAccount = await service.account(other.id);
+
+    const racing = serviceThatOverlaps('users', 'count');
+    const results = await Promise.allSettled([
+      racing.update(other.id, { is_active: false }, bossAccount),
+      racing.update(boss.id, { role: 'Read Only' }, otherAccount),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ]);
+    const refused = results.find((r) => r.status === 'rejected');
+    expect((refused as PromiseRejectedResult).reason).toBeInstanceOf(
+      BadRequestException,
+    );
+
+    const activeAdmins = await prisma.users.count({
+      where: {
+        is_active: true,
+        roleAssignments: { some: { deleted: null, role: { name: 'Admin' } } },
+      },
+    });
+    expect(activeAdmins).toBe(1);
+  });
+
+  it('gives one live role when a listed Admin signs in twice at once', async () => {
+    const person = await service.signIn(slack('boss@example.org'), admins);
+    const viewer = await prisma.customAuthRole.findFirst({
+      where: { name: 'Read Only' },
+    });
+    await prisma.customAuthUserRoleRelationship.updateMany({
+      where: { user_id: person.id },
+      data: { role_id: viewer.id },
+    });
+
+    // Both sign-ins see a viewer and both promote them back to Admin.
+    const racing = serviceThatOverlaps('users', 'findFirst');
+    await Promise.all([
+      racing.signIn(slack('boss@example.org'), admins),
+      racing.signIn(slack('boss@example.org'), admins),
+    ]);
+    const live = await prisma.customAuthUserRoleRelationship.findMany({
+      where: { user_id: person.id, deleted: null },
+    });
+    expect(live).toHaveLength(1);
+  });
+
   it('lists people with search and pages, newest sign-in first', async () => {
     await service.signIn(slack('a@example.org', 'Alice Smith'), admins);
     await service.signIn(slack('b@example.org', 'Bob Jones'), admins);
