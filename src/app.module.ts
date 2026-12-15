@@ -48,6 +48,7 @@ import { AdminMeterModule } from './admin-meter/admin-meter.module';
 import { TranslateModule } from './translate';
 import { FeatureFlagModule } from './admin-meter/feature-flag/feature-flag.module';
 import { AnalyticsModule } from './analytics/analytics.module';
+import { WhitelistReportModule } from './whitelist-report/whitelist-report.module';
 
 import { PingAggregationController } from './ping-aggregation/ping-aggregation.controller';
 import { PingAggregationService } from './ping-aggregation/ping-aggregation.service';
@@ -83,6 +84,7 @@ import { ProtocolConfigService } from './protocol-config/protocol-config.service
     TranslateModule,
     FeatureFlagModule,
     AnalyticsModule,
+    WhitelistReportModule,
   ],
   controllers: [
     AppController,
