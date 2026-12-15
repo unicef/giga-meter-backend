@@ -7,7 +7,7 @@ export interface AdminPortalSettings {
   slackTeamId: string;
   /** This backend's callback URL, exactly as registered in the Slack app. */
   slackRedirectUri: string;
-  /** Where the portal runs, e.g. https://meter.giga.global. */
+  /** The portal's address, e.g. https://meter.giga.global/admin-app. */
   webUrl: string;
   /** Signs the portal's own sign-in tokens. At least 32 characters. */
   sessionSecret: string;

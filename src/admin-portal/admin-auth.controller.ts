@@ -104,7 +104,7 @@ export class AdminAuthController {
     const backToPortal = (fragment: Record<string, string>) =>
       res.redirect(
         302,
-        `${settings.webUrl}/admin/auth/callback#${new URLSearchParams(fragment).toString()}`,
+        `${settings.webUrl}/auth/callback#${new URLSearchParams(fragment).toString()}`,
       );
 
     if (slackError) return backToPortal({ error: 'cancelled' });

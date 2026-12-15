@@ -5,7 +5,7 @@ export const TEST_ENV = {
   ADMIN_PORTAL_SLACK_TEAM_ID: 'T-GIGA',
   ADMIN_PORTAL_SLACK_REDIRECT_URI:
     'https://api.example.org/api/v1/admin-auth/slack/callback',
-  ADMIN_PORTAL_WEB_URL: 'https://portal.example.org/',
+  ADMIN_PORTAL_WEB_URL: 'https://portal.example.org/admin-app/',
   ADMIN_PORTAL_SESSION_SECRET: 'a-test-secret-that-is-at-least-32-characters',
   ADMIN_PORTAL_ADMIN_EMAILS: 'Boss@Example.org, second@example.org',
 };

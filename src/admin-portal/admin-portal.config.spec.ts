@@ -7,7 +7,7 @@ describe('AdminPortalConfig', () => {
 
   it('reads complete settings, trimming the web URL and lower-casing admin emails', () => {
     const settings = config.get({ ...TEST_ENV });
-    expect(settings.webUrl).toBe('https://portal.example.org');
+    expect(settings.webUrl).toBe('https://portal.example.org/admin-app');
     expect(settings.adminEmails).toEqual([
       'boss@example.org',
       'second@example.org',

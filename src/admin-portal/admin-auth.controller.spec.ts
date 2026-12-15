@@ -68,7 +68,9 @@ describe('AdminAuthController', () => {
     const [status, location] = res.redirect.mock.calls[0];
     expect(status).toBe(302);
     expect(
-      location.startsWith('https://portal.example.org/admin/auth/callback#'),
+      location.startsWith(
+        'https://portal.example.org/admin-app/auth/callback#',
+      ),
     ).toBe(true);
     return new URLSearchParams(location.split('#')[1]);
   };
