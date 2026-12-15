@@ -6,6 +6,7 @@ import {
   WhitelistReport,
 } from '../whitelist-report/whitelist-report.controller';
 import {
+  MAX_TEST_SCHOOLS,
   TestSchool,
   WhitelistedCountry,
   WhitelistReportService,
@@ -15,6 +16,11 @@ import {
 export const STAGING_URL_ENV = 'ADMIN_PORTAL_STAGING_URL';
 export const STAGING_TOKEN_ENV = 'ADMIN_PORTAL_STAGING_TOKEN';
 const STAGING_TIMEOUT_MS = 15_000;
+/** Far above a real answer (about 200 KB for 1,300 test schools). */
+const MAX_STAGING_BYTES = 5_000_000;
+const MAX_COUNTRIES = 1_000;
+/** How long a good answer from staging is reused, so page views don't each scan staging. */
+const STAGING_CACHE_MS = 60_000;
 
 export interface StagingWhitelistDto {
   /** False when staging is not connected or did not answer. */
@@ -38,6 +44,11 @@ export interface AdminWhitelistDto {
 @Injectable()
 export class AdminWhitelistService {
   private readonly logger = new Logger(AdminWhitelistService.name);
+  private cached: {
+    key: string;
+    at: number;
+    value: StagingWhitelistDto;
+  } | null = null;
 
   constructor(
     private readonly http: HttpService,
@@ -60,12 +71,28 @@ export class AdminWhitelistService {
     if (!url || !token) {
       return missing('Staging is not connected to this portal yet.');
     }
+    if (!isSafeAddress(url)) {
+      return missing('The staging address must start with https://.');
+    }
+
+    const key = `${url} ${token}`;
+    if (
+      this.cached?.key === key &&
+      Date.now() - this.cached.at < STAGING_CACHE_MS
+    ) {
+      return this.cached.value;
+    }
 
     try {
       const { data } = await firstValueFrom(
         this.http.get<WhitelistReport>(`${url}/api/v1/whitelist-report`, {
           headers: { [WHITELIST_REPORT_TOKEN_HEADER]: token },
           timeout: STAGING_TIMEOUT_MS,
+          // The whole call, including a slow answer, not just the wait for it.
+          signal: AbortSignal.timeout(STAGING_TIMEOUT_MS),
+          // A redirect would carry the token to wherever it points.
+          maxRedirects: 0,
+          maxContentLength: MAX_STAGING_BYTES,
         }),
       );
       if (
@@ -74,11 +101,19 @@ export class AdminWhitelistService {
       ) {
         throw new Error('unexpected answer');
       }
-      return {
+      const value: StagingWhitelistDto = {
         available: true,
-        countries: data.countries.map(cleanCountry).filter(Boolean),
-        testSchools: data.testSchools.map(cleanSchool).filter(Boolean),
+        countries: data.countries
+          .slice(0, MAX_COUNTRIES)
+          .map(cleanCountry)
+          .filter(Boolean),
+        testSchools: data.testSchools
+          .slice(0, MAX_TEST_SCHOOLS)
+          .map(cleanSchool)
+          .filter(Boolean),
       };
+      this.cached = { key, at: Date.now(), value };
+      return value;
     } catch (error) {
       const status = error?.response?.status;
       this.logger.warn(
@@ -86,6 +121,19 @@ export class AdminWhitelistService {
       );
       return missing('Could not reach staging. Try again in a minute.');
     }
+  }
+}
+
+/** https only, except a local backend while developing. */
+function isSafeAddress(url: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return (
+      protocol === 'https:' ||
+      (protocol === 'http:' && ['localhost', '127.0.0.1'].includes(hostname))
+    );
+  } catch {
+    return false;
   }
 }
 

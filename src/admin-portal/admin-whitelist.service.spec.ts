@@ -7,29 +7,59 @@ describe('AdminWhitelistService', () => {
   ];
   const report = { countries: jest.fn().mockResolvedValue(production) };
   const http = { get: jest.fn() };
-  const service = new AdminWhitelistService(http as any, report as any);
+  let service: AdminWhitelistService;
   const connected = {
     ADMIN_PORTAL_STAGING_URL: 'https://staging.example.org/',
     ADMIN_PORTAL_STAGING_TOKEN: 'staging-token',
   };
+  const empty = () => of({ data: { countries: [], testSchools: [] } });
+  const unavailable = (problem: string) => ({
+    available: false,
+    problem,
+    countries: [],
+    testSchools: [],
+  });
 
-  beforeEach(() => http.get.mockReset());
+  beforeEach(() => {
+    http.get.mockReset();
+    service = new AdminWhitelistService(http as any, report as any);
+  });
+  afterEach(() => jest.useRealTimers());
 
   it('shows production and says staging is not connected when unset', async () => {
     await expect(service.overview({})).resolves.toEqual({
       production: { countries: production },
-      staging: {
-        available: false,
-        problem: 'Staging is not connected to this portal yet.',
-        countries: [],
-        testSchools: [],
-      },
+      staging: unavailable('Staging is not connected to this portal yet.'),
     });
     expect(http.get).not.toHaveBeenCalled();
   });
 
-  it("reads staging's report with the token, server-side", async () => {
-    http.get.mockReturnValue(of({ data: { countries: [], testSchools: [] } }));
+  it.each([
+    'http://staging.example.org',
+    'ftp://staging.example.org',
+    'not a url',
+  ])('refuses a staging address without https (%s)', async (url) => {
+    const { staging } = await service.overview({
+      ...connected,
+      ADMIN_PORTAL_STAGING_URL: url,
+    });
+    expect(staging).toEqual(
+      unavailable('The staging address must start with https://.'),
+    );
+    expect(http.get).not.toHaveBeenCalled();
+  });
+
+  it('allows plain http for a local backend', async () => {
+    http.get.mockReturnValue(empty());
+    const { staging } = await service.overview({
+      ...connected,
+      ADMIN_PORTAL_STAGING_URL: 'http://localhost:3011',
+    });
+    expect(staging.available).toBe(true);
+  });
+
+  it("reads staging's report with the token, without following redirects, with limits", async () => {
+    http.get.mockReturnValue(empty());
     await service.overview(connected);
 
     expect(http.get).toHaveBeenCalledWith(
@@ -37,6 +67,9 @@ describe('AdminWhitelistService', () => {
       expect.objectContaining({
         headers: { 'x-whitelist-report-token': 'staging-token' },
         timeout: 15000,
+        maxRedirects: 0,
+        maxContentLength: 5_000_000,
+        signal: expect.any(AbortSignal),
       }),
     );
   });
@@ -83,11 +116,60 @@ describe('AdminWhitelistService', () => {
     });
   });
 
+  it('caps how many rows it passes on', async () => {
+    const school = (n: number) => ({
+      countryCode: 'FJ',
+      schoolId: `FijiTestSchool${n}`,
+    });
+    http.get.mockReturnValue(
+      of({
+        data: {
+          countries: Array.from({ length: 1200 }, (_, n) => ({
+            code: `C${n}`,
+          })),
+          testSchools: Array.from({ length: 6000 }, (_, n) => school(n)),
+        },
+      }),
+    );
+    const { staging } = await service.overview(connected);
+    expect(staging.countries).toHaveLength(1000);
+    expect(staging.testSchools).toHaveLength(5000);
+  });
+
+  it('reuses a good answer for a minute, then asks again', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-15T10:00:00Z') });
+    http.get.mockReturnValue(empty());
+    await service.overview(connected);
+    await service.overview(connected);
+    expect(http.get).toHaveBeenCalledTimes(1);
+
+    jest.setSystemTime(new Date('2026-12-15T10:01:01Z'));
+    await service.overview(connected);
+    expect(http.get).toHaveBeenCalledTimes(2);
+
+    // A different staging address or token is not served from the old answer.
+    await service.overview({ ...connected, ADMIN_PORTAL_STAGING_TOKEN: 'new' });
+    expect(http.get).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not keep a failed answer', async () => {
+    http.get.mockReturnValueOnce(throwError(() => new Error('down')));
+    http.get.mockReturnValueOnce(empty());
+    expect((await service.overview(connected)).staging.available).toBe(false);
+    expect((await service.overview(connected)).staging.available).toBe(true);
+  });
+
   it.each([
     [
       'an error',
       throwError(() =>
         Object.assign(new Error('boom'), { response: { status: 401 } }),
+      ),
+    ],
+    [
+      'a redirect',
+      throwError(() =>
+        Object.assign(new Error('redirect'), { response: { status: 302 } }),
       ),
     ],
     ['an unexpected answer', of({ data: '<html>' })],
@@ -97,12 +179,7 @@ describe('AdminWhitelistService', () => {
       http.get.mockReturnValue(answer);
       await expect(service.overview(connected)).resolves.toEqual({
         production: { countries: production },
-        staging: {
-          available: false,
-          problem: 'Could not reach staging. Try again in a minute.',
-          countries: [],
-          testSchools: [],
-        },
+        staging: unavailable('Could not reach staging. Try again in a minute.'),
       });
     },
   );
