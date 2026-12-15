@@ -669,6 +669,51 @@ describe('MeasurementService', () => {
       expect(response).toEqual('PCDC school does not exist');
     });
 
+    describe('test ID', () => {
+      const withoutDownloadId = {
+        ...mockAddMeasurementDto[0],
+        UUID: '',
+        Results: {
+          'NDTResult.S2C': { LastClientMeasurement: { MeanClientMbps: 0.04 } },
+          'NDTResult.C2S': {
+            LastServerMeasurement: { ConnectionInfo: { UUID: 'ndt-upload' } },
+          },
+        },
+      } as unknown as AddMeasurementDto;
+
+      beforeEach(() => {
+        jest
+          .spyOn(prisma.giga_id_school_mapping_fix, 'findFirst')
+          .mockResolvedValue(null);
+      });
+
+      it("stores the upload leg's ID when the app sends an empty one", async () => {
+        jest
+          .spyOn(prisma.dailycheckapp_school, 'findFirst')
+          .mockResolvedValue(mockSchoolModel[0]);
+        const create = jest
+          .spyOn(prisma.measurements, 'create')
+          .mockResolvedValue(mockMeasurementModel[0]);
+
+        await service.createMeasurement(withoutDownloadId);
+
+        expect(create.mock.calls[0][0].data.uuid).toBe('ndt-upload');
+      });
+
+      it('does the same for a rejected measurement', async () => {
+        jest
+          .spyOn(prisma.dailycheckapp_school, 'findFirst')
+          .mockResolvedValue(null);
+        const create = jest
+          .spyOn(prisma.measurements_failed, 'create')
+          .mockResolvedValue(mockMeasurementFailedModel[0]);
+
+        await service.createMeasurement(withoutDownloadId);
+
+        expect(create.mock.calls[0][0].data.uuid).toBe('ndt-upload');
+      });
+    });
+
     it('should match the school regardless of the casing sent by the client', async () => {
       const schoolSpy = jest
         .spyOn(prisma.dailycheckapp_school, 'findFirst')

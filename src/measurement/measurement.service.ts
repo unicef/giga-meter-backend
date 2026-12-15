@@ -41,6 +41,7 @@ import { HealthService } from '../health/health.service';
 import { facilityGigaId } from '../facility-type/facility-ids';
 import { parseRegistrationId } from '../registration/registration-id';
 import { buildMeasurementV2Row } from './measurement-v2.mapper';
+import { resolveMeasurementUuid } from './measurement-uuid';
 import {
   cleanSignals,
   DeviceIdService,
@@ -1213,7 +1214,7 @@ export class MeasurementService {
   private toModel(measurement: AddMeasurementDto): any {
     return {
       timestamp: measurement.Timestamp,
-      uuid: measurement.UUID,
+      uuid: resolveMeasurementUuid(measurement.UUID, measurement.Results),
       browser_id: measurement.BrowserID,
       school_id: measurement.school_id,
       device_type: measurement.DeviceType,
@@ -1278,7 +1279,7 @@ export class MeasurementService {
   private toFailedModel(measurement: AddMeasurementDto, reason: string): any {
     return {
       timestamp: measurement.Timestamp,
-      uuid: measurement.UUID,
+      uuid: resolveMeasurementUuid(measurement.UUID, measurement.Results),
       browser_id: measurement.BrowserID,
       school_id: measurement.school_id,
       device_type: measurement.DeviceType,

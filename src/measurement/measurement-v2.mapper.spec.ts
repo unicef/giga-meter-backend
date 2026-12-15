@@ -112,6 +112,22 @@ describe('buildDiagnosticsV2', () => {
 });
 
 describe('buildMeasurementV2Row', () => {
+  it("stores the upload leg's ID when the app sends an empty one", () => {
+    const row = buildMeasurementV2Row(
+      dto({
+        UUID: '',
+        Results: {
+          'NDTResult.C2S': {
+            LastServerMeasurement: { ConnectionInfo: { UUID: 'ndt-upload' } },
+          },
+        },
+      }),
+      CTX,
+    );
+
+    expect(row.uuid).toBe('ndt-upload');
+  });
+
   it('normalises giga ids and stamps the server-resolved context', () => {
     const row = buildMeasurementV2Row(
       dto({ giga_id_health: '  ABC-123  ', giga_id_school: 'XYZ-9' }),
