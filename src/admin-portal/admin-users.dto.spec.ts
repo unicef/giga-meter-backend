@@ -1,6 +1,10 @@
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
-import { ExchangeSignInCodeDto, UpdateAdminUserDto } from './admin-users.dto';
+import {
+  ExchangeSignInCodeDto,
+  ListAdminUsersQueryDto,
+  UpdateAdminUserDto,
+} from './admin-users.dto';
 
 const errorsFor = (cls: any, body: object) =>
   validateSync(plainToInstance(cls, body), {
@@ -28,6 +32,20 @@ describe('UpdateAdminUserDto', () => {
     expect(errorsFor(UpdateAdminUserDto, { role: 'Owner' })).toEqual(['role']);
     expect(errorsFor(UpdateAdminUserDto, { email: 'x@y.z' })).toEqual([
       'email',
+    ]);
+  });
+});
+
+describe('ListAdminUsersQueryDto', () => {
+  it('accepts the three access groups, or none', () => {
+    for (const access of ['admin', 'viewer', 'off', undefined]) {
+      expect(errorsFor(ListAdminUsersQueryDto, { access })).toEqual([]);
+    }
+  });
+
+  it('refuses any other access group', () => {
+    expect(errorsFor(ListAdminUsersQueryDto, { access: 'Admin' })).toEqual([
+      'access',
     ]);
   });
 });

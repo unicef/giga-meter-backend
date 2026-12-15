@@ -16,6 +16,7 @@ import {
   AdminAccountDto,
   AdminRoleDto,
   AdminUserDto,
+  AdminUserAccess,
   AdminUsersPageDto,
   ListAdminUsersQueryDto,
   UpdateAdminUserDto,
@@ -34,6 +35,20 @@ const ROLE_WITH_PERMISSIONS = {
     },
   },
 } satisfies Prisma.UsersInclude;
+
+/** Holds a live Admin role (the same test the last-admin check uses). */
+const HOLDS_ADMIN_ROLE: Prisma.UsersWhereInput = {
+  roleAssignments: {
+    some: { deleted: null, role: { name: ADMIN_ROLES.ADMIN, deleted: null } },
+  },
+};
+
+/** The Users table's tabs. Everyone switched on who is not an Admin is a Viewer. */
+const ACCESS_GROUPS: Record<AdminUserAccess, Prisma.UsersWhereInput> = {
+  admin: { is_active: true, ...HOLDS_ADMIN_ROLE },
+  viewer: { is_active: true, NOT: HOLDS_ADMIN_ROLE },
+  off: { is_active: false },
+};
 
 /** Any fixed number; admin access changes take this Postgres lock in turn. */
 const ACCESS_LOCK_KEY = 7_340_211;
@@ -144,7 +159,7 @@ export class AdminUsersService {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const search = query.search?.trim();
-    const where: Prisma.UsersWhereInput = search
+    const matching: Prisma.UsersWhereInput = search
       ? {
           OR: [
             { first_name: { contains: search, mode: 'insensitive' } },
@@ -153,7 +168,12 @@ export class AdminUsersService {
           ],
         }
       : {};
-    const [users, total, roles] = await Promise.all([
+    const inGroup = (access: AdminUserAccess): Prisma.UsersWhereInput => ({
+      AND: [matching, ACCESS_GROUPS[access]],
+    });
+    const where = query.access ? inGroup(query.access) : matching;
+
+    const [users, total, roles, all, admin, viewer, off] = await Promise.all([
       this.prisma.users.findMany({
         where,
         include: ROLE_WITH_PERMISSIONS,
@@ -166,11 +186,16 @@ export class AdminUsersService {
       }),
       this.prisma.users.count({ where }),
       this.roles(),
+      this.prisma.users.count({ where: matching }),
+      this.prisma.users.count({ where: inGroup('admin') }),
+      this.prisma.users.count({ where: inGroup('viewer') }),
+      this.prisma.users.count({ where: inGroup('off') }),
     ]);
     return {
       data: users.map(toUserDto),
       roles,
       meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      counts: { all, admin, viewer, off },
     };
   }
 
@@ -313,17 +338,7 @@ async function setRole(
 }
 
 function activeAdminCount(db: Db): Promise<number> {
-  return db.users.count({
-    where: {
-      is_active: true,
-      roleAssignments: {
-        some: {
-          deleted: null,
-          role: { name: ADMIN_ROLES.ADMIN, deleted: null },
-        },
-      },
-    },
-  });
+  return db.users.count({ where: ACCESS_GROUPS.admin });
 }
 
 function toAccount(user: UserWithRole): AdminAccount {
