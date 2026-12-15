@@ -6,6 +6,7 @@ import {
   extractCloudflareQualityMetrics,
   resolveMeasurementProtocol,
 } from './measurement-quality-metrics';
+import { resolveMeasurementUuid } from './measurement-uuid';
 import { normalizeGigaId, normalizeHealthId } from '../utility/utility';
 import {
   sanitizeDeviceContext,
@@ -166,7 +167,7 @@ export function buildMeasurementV2Row(
 ): Prisma.measurementsUncheckedCreateInput {
   return {
     timestamp: dto.Timestamp,
-    uuid: dto.UUID,
+    uuid: resolveMeasurementUuid(dto.UUID, dto.Results),
     download: dto.Download,
     upload: dto.Upload,
     latency: dto.Latency,
