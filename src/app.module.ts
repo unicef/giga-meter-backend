@@ -42,6 +42,7 @@ import { PublicController } from './public/public.controller';
 import { PublicService } from './public/public.service';
 import * as redisStore from 'cache-manager-redis-store';
 import { AnalyticsModule } from './analytics/analytics.module';
+import { AdminPortalModule } from './admin-portal/admin-portal.module';
 
 import { PingAggregationController } from './ping-aggregation/ping-aggregation.controller';
 import { PingAggregationService } from './ping-aggregation/ping-aggregation.service';
@@ -72,6 +73,7 @@ import { SchedulerService } from './scheduler/scheduler.service';
     MlabModule,
     GeolocationModule,
     AnalyticsModule,
+    AdminPortalModule,
   ],
   controllers: [
     AppController,

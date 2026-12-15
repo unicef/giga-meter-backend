@@ -1,0 +1,87 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import { ADMIN_ROLES, AdminRoleName } from './admin-portal.constants';
+
+export class ListAdminUsersQueryDto {
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 20, maximum: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @ApiPropertyOptional({ description: 'Part of a name or email' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+}
+
+export class UpdateAdminUserDto {
+  @ApiPropertyOptional({
+    description: 'Switch the person on (true) or off (false)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  is_active?: boolean;
+
+  @ApiPropertyOptional({ enum: Object.values(ADMIN_ROLES) })
+  @IsOptional()
+  @IsIn(Object.values(ADMIN_ROLES))
+  role?: AdminRoleName;
+}
+
+export class AdminRoleDto {
+  @ApiProperty() id: number;
+  @ApiProperty() name: string;
+  @ApiPropertyOptional() description: string | null;
+}
+
+export class AdminUserDto {
+  @ApiProperty() id: number;
+  @ApiProperty() email: string;
+  @ApiPropertyOptional() first_name: string | null;
+  @ApiPropertyOptional() last_name: string | null;
+  @ApiProperty() is_active: boolean;
+  @ApiPropertyOptional() role: string | null;
+  @ApiPropertyOptional() last_login: Date | null;
+  @ApiProperty() created_at: Date;
+}
+
+export class AdminUsersPageMetaDto {
+  @ApiProperty() page: number;
+  @ApiProperty() limit: number;
+  @ApiProperty() total: number;
+  @ApiProperty() totalPages: number;
+}
+
+export class AdminUsersPageDto {
+  @ApiProperty({ type: [AdminUserDto] }) data: AdminUserDto[];
+  @ApiProperty({ type: [AdminRoleDto] }) roles: AdminRoleDto[];
+  @ApiProperty({ type: AdminUsersPageMetaDto }) meta: AdminUsersPageMetaDto;
+}
+
+export class AdminAccountDto {
+  @ApiProperty() id: number;
+  @ApiProperty() email: string;
+  @ApiPropertyOptional() role: string | null;
+  @ApiProperty({ type: [String] }) permissions: string[];
+}
