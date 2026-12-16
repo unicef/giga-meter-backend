@@ -54,9 +54,10 @@ export class CountryController {
     isArray: true,
   })
   async getAllCountries(): Promise<ApiSuccessResponseDto<CountryDto[]>> {
+    // Room for every country in the app's picker (248) and then some.
     const records = await this.countryService.getAllCountries({
       skip: 0,
-      take: 200,
+      take: 500,
     });
 
     return {

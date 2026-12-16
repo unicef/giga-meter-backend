@@ -99,6 +99,14 @@ describe('CountryController', () => {
     });
   });
 
+  describe('GetAllCountries', () => {
+    it('lists up to 500 countries, enough for every country in the app', async () => {
+      const spy = jest.spyOn(service, 'getAllCountries').mockResolvedValue([]);
+      await controller.getAllCountries();
+      expect(spy).toHaveBeenCalledWith({ skip: 0, take: 500 });
+    });
+  });
+
   describe('GetCountryByCode', () => {
     it('should get country', async () => {
       jest.spyOn(service, 'countriesByCode').mockResolvedValue(mockCountryDto);
