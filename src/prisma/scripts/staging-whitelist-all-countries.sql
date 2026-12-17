@@ -23,7 +23,7 @@
 -- "prd" or "prod").
 --
 -- It ends with ROLLBACK so a first run only shows what would change (only the
--- country id counter moves even then, which is harmless). Replace ROLLBACK with
+-- id counters move even then, which is harmless). Replace ROLLBACK with
 -- COMMIT at the bottom to apply it. The last query lists any picker country
 -- that still lacks a country row or 5 live test IDs.
 --
@@ -312,8 +312,32 @@ FROM picker_country p
 WHERE NOT EXISTS (SELECT 1 FROM country c WHERE c.code = p.code)
   AND NOT EXISTS (SELECT 1 FROM country c WHERE c.id = p.maps_id);
 
--- Keep the id sequence ahead of the ids added above.
-SELECT setval('country_id_seq', GREATEST((SELECT max(id) FROM country), (SELECT last_value FROM country_id_seq)));
+-- Move each table's id counter past its highest id. The country rows above
+-- use Giga Maps ids, and on staging some counters had fallen behind rows
+-- added by hand, so new rows would reuse an existing id. Counters only move up.
+DO $$
+DECLARE
+  t text;
+  seq text;
+  v bigint;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['country', 'dailycheckapp_country', 'school'] LOOP
+    -- The sequence the id column's default draws from (not always "owned" by it)
+    SELECT substring(column_default FROM 'nextval\(''([^'']+)''')
+      INTO seq
+      FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = t AND column_name = 'id';
+    seq := coalesce(seq, pg_get_serial_sequence(t, 'id'));
+    IF seq IS NULL THEN
+      RAISE EXCEPTION 'Could not find the id counter of table %.', t;
+    END IF;
+    EXECUTE format(
+      'SELECT setval(%L, GREATEST((SELECT coalesce(max(id), 1) FROM %I), (SELECT last_value FROM %s)))',
+      seq, t, seq) INTO v;
+    RAISE NOTICE 'Counter % for table % is now at %', seq, t, v;
+  END LOOP;
+END
+$$;
 
 -- 2. Whitelist
 INSERT INTO dailycheckapp_country (code, name, created, country_id, code_iso3)
