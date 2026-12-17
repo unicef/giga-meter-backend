@@ -275,4 +275,48 @@ describeWithDb('AdminUsersService with a database', () => {
       first_name: 'Bob',
     });
   });
+
+  it('filters by access group and counts each group for the search', async () => {
+    const boss = await service.signIn(
+      slack('boss@example.org', 'The Boss'),
+      admins,
+    );
+    const ann = await service.signIn(
+      slack('ann@example.org', 'Ann Admin'),
+      admins,
+    );
+    await service.signIn(slack('val@example.org', 'Val Viewer'), admins);
+    const off = await service.signIn(
+      slack('off@example.org', 'Otto Off'),
+      admins,
+    );
+    // Only the live role counts, not the role history.
+    await service.update(ann.id, { role: 'Admin' }, boss);
+    await service.update(ann.id, { role: 'Read Only' }, boss);
+    await service.update(ann.id, { role: 'Admin' }, boss);
+    // An Admin who is switched off counts as switched off only.
+    await service.update(off.id, { role: 'Admin' }, boss);
+    await service.update(off.id, { is_active: false }, boss);
+
+    const emails = async (
+      access?: 'admin' | 'viewer' | 'off',
+      search?: string,
+    ) =>
+      (await service.list({ access, search })).data.map((u) => u.email).sort();
+
+    expect(await emails('admin')).toEqual([
+      'ann@example.org',
+      'boss@example.org',
+    ]);
+    expect(await emails('viewer')).toEqual(['val@example.org']);
+    expect(await emails('off')).toEqual(['off@example.org']);
+
+    const page = await service.list({ access: 'admin', limit: 1 });
+    expect(page.meta).toMatchObject({ total: 2, totalPages: 2 });
+    expect(page.counts).toEqual({ all: 4, admin: 2, viewer: 1, off: 1 });
+
+    // Only "Val Viewer" has a "v" in a name or email.
+    const searched = await service.list({ search: 'v' });
+    expect(searched.counts).toEqual({ all: 1, admin: 0, viewer: 1, off: 0 });
+  });
 });

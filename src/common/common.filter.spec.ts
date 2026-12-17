@@ -9,6 +9,7 @@ import * as Sentry from '@sentry/node';
 import * as request from 'supertest';
 import { AllExceptionFilter } from './common.filter';
 import { LocationNotFoundException } from '../geolocation/location-not-found.exception';
+import { WhitelistReportOffException } from '../whitelist-report/whitelist-report.controller';
 
 jest.mock('@sentry/node', () => ({ captureException: jest.fn() }));
 
@@ -22,6 +23,11 @@ class ThingsController {
   @Get('unplaceable')
   unplaceable() {
     throw new LocationNotFoundException();
+  }
+
+  @Get('report-off')
+  reportOff() {
+    throw new WhitelistReportOffException();
   }
 
   @Get('broken')
@@ -68,6 +74,15 @@ describe('AllExceptionFilter', () => {
     await request(app.getHttpServer()).get('/things/unplaceable').expect(422, {
       statusCode: 422,
       message: 'No location matches the data provided',
+    });
+
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it('does not report the whitelist report while it is switched off', async () => {
+    await request(app.getHttpServer()).get('/things/report-off').expect(404, {
+      statusCode: 404,
+      message: 'Cannot GET /api/v1/whitelist-report',
     });
 
     expect(Sentry.captureException).not.toHaveBeenCalled();

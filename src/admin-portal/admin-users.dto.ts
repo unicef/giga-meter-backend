@@ -15,6 +15,9 @@ import {
 } from 'class-validator';
 import { ADMIN_ROLES, AdminRoleName } from './admin-portal.constants';
 
+export const ADMIN_USER_ACCESS = ['admin', 'viewer', 'off'] as const;
+export type AdminUserAccess = (typeof ADMIN_USER_ACCESS)[number];
+
 export class ListAdminUsersQueryDto {
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()
@@ -36,6 +39,15 @@ export class ListAdminUsersQueryDto {
   @IsString()
   @MaxLength(100)
   search?: string;
+
+  @ApiPropertyOptional({
+    enum: ADMIN_USER_ACCESS,
+    description:
+      'Only active Admins, only active Viewers, or only people switched off',
+  })
+  @IsOptional()
+  @IsIn(ADMIN_USER_ACCESS)
+  access?: AdminUserAccess;
 }
 
 /** Leave a field out to keep it; null is not a value and is refused. */
@@ -99,10 +111,19 @@ export class AdminUsersPageMetaDto {
   @ApiProperty() totalPages: number;
 }
 
+/** How many people match the search in each access group. */
+export class AdminUsersCountsDto {
+  @ApiProperty() all: number;
+  @ApiProperty() admin: number;
+  @ApiProperty() viewer: number;
+  @ApiProperty() off: number;
+}
+
 export class AdminUsersPageDto {
   @ApiProperty({ type: [AdminUserDto] }) data: AdminUserDto[];
   @ApiProperty({ type: [AdminRoleDto] }) roles: AdminRoleDto[];
   @ApiProperty({ type: AdminUsersPageMetaDto }) meta: AdminUsersPageMetaDto;
+  @ApiProperty({ type: AdminUsersCountsDto }) counts: AdminUsersCountsDto;
 }
 
 export class AdminAccountDto {
