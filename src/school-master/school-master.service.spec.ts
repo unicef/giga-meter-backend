@@ -41,6 +41,23 @@ describe('SchoolMasterService', () => {
       expect(await service.checkSchool('IN', '11')).toEqual([]);
     });
 
+    it('ignores spaces typed before or after the school ID', async () => {
+      const findMany = jest
+        .spyOn(prisma.school, 'findMany')
+        .mockResolvedValue([mockSchoolMasterModel]);
+
+      expect(await service.checkSchool('IN', '   11 \t')).toEqual(
+        mockSchoolMasterDto,
+      );
+      expect(findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            external_id: { equals: '11', mode: 'insensitive' },
+          }),
+        }),
+      );
+    });
+
     it('should handle database error', async () => {
       jest
         .spyOn(prisma.school, 'findMany')

@@ -9,6 +9,7 @@ import { FlaggedSchoolService } from './flagged-school/flagged-school.service';
 import { FlaggedSchoolController } from './flagged-school/flagged-school.controller';
 import { SchoolController } from './school/school.controller';
 import { SchoolService } from './school/school.service';
+import { DeviceIdService } from './school/device-id.service';
 import { CountryController } from './country/country.controller';
 import { CountryService } from './country/country.service';
 import { AdminController } from './admin/admin.controller';
@@ -29,6 +30,7 @@ import { CategoryConfigModule } from './category-config/category-config.module';
 import { CategoryConfigProvider } from './common/category-config.provider';
 import { AuthModule } from './auth/auth.module';
 import { IpMetadataModule } from './ip-metadata/ip-metadata.module';
+import { MlabModule } from './mlab/mlab.module';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { defaultRateLimitConfig } from './config/rate-limit.config';
 import { CacheModule } from '@nestjs/cache-manager';
@@ -39,6 +41,9 @@ import { GeolocationModule } from './geolocation/geolocation.module';
 import { PublicController } from './public/public.controller';
 import { PublicService } from './public/public.service';
 import * as redisStore from 'cache-manager-redis-store';
+import { AnalyticsModule } from './analytics/analytics.module';
+import { AdminPortalModule } from './admin-portal/admin-portal.module';
+import { WhitelistReportModule } from './whitelist-report/whitelist-report.module';
 
 import { PingAggregationController } from './ping-aggregation/ping-aggregation.controller';
 import { PingAggregationService } from './ping-aggregation/ping-aggregation.service';
@@ -66,7 +71,11 @@ import { SchedulerService } from './scheduler/scheduler.service';
     CategoryConfigModule,
     AuthModule,
     IpMetadataModule,
+    MlabModule,
     GeolocationModule,
+    AnalyticsModule,
+    WhitelistReportModule,
+    AdminPortalModule,
   ],
   controllers: [
     AppController,
@@ -88,6 +97,7 @@ import { SchedulerService } from './scheduler/scheduler.service';
     MessagesService,
     FlaggedSchoolService,
     SchoolService,
+    DeviceIdService,
     SchoolMasterService,
     CountryService,
     MeasurementService,
