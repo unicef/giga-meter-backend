@@ -60,19 +60,35 @@ export class SchoolDto {
   })
   detected_location_is_flagged?: boolean;
 
-  @ApiProperty({ required: false })
+  @ApiProperty({
+    required: false,
+    description:
+      'Motherboard (SMBIOS) UUID, or the PC serial number when there is none. Not returned to PUBLIC or PUBLIC_ALL API keys',
+  })
   device_hardware_id?: string;
 
   @ApiProperty({ required: false })
   is_active?: boolean;
 
-  @ApiProperty({ required: false })
+  @ApiProperty({
+    required: false,
+    description:
+      'Windows user name. Not returned to PUBLIC or PUBLIC_ALL API keys',
+  })
   windows_username?: string;
 
-  @ApiProperty({ required: false })
+  @ApiProperty({
+    required: false,
+    description:
+      'Folder the app is installed in. Not returned to PUBLIC or PUBLIC_ALL API keys',
+  })
   installed_path?: string;
 
-  @ApiProperty({ required: false })
+  @ApiProperty({
+    required: false,
+    description:
+      'Wi-Fi networks the device saw, with their BSSIDs. Not returned to PUBLIC or PUBLIC_ALL API keys',
+  })
   wifi_connections?: any[];
 
   @ApiProperty({ required: false })
